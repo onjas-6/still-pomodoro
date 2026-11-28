@@ -7,6 +7,7 @@ import SwiftUI
 @main
 struct StillApp {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--focus-shortcut-worker" { FocusShortcutWorker.run(); return }
         if CommandLine.arguments.contains("--self-test") { exit(AppModelSelfTest.run()) }
         if let index = CommandLine.arguments.firstIndex(of: "--journal"), CommandLine.arguments.count > index + 1 {
             let model = AppModel(syncJournalOnLaunch: false)
@@ -35,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var model: AppModel!
     private var focusTargets: FocusTargetStore!
     private var focusMonitor: FocusReminderMonitor?
-    private let shortcutOnOpenRunner = ShortcutOnOpenRunner()
+    private let focusShortcutRunner = FocusShortcutRunner()
     private var shortcutLifecycle: FocusShortcutLifecycle!
     private let panelState = PanelState()
     private var statusItem: NSStatusItem!
@@ -76,13 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model = AppModel(dataDirectory: diagnosticDirectory, preview: preview)
         let rulesDirectory = preview ? FileManager.default.temporaryDirectory.appendingPathComponent("Still-Preview-\(UUID())") : model.dataURL.deletingLastPathComponent()
         focusTargets = FocusTargetStore(directory: rulesDirectory)
-        shortcutLifecycle = FocusShortcutLifecycle(
-            runOpen: { [weak self] deadline in
-                self?.shortcutOnOpenRunner.runIfConfigured(preferenceKey: ShortcutOnOpenRunner.openPreferenceKey, deadline: deadline) ?? false
-            },
-            runEnd: { [weak self] in
-                self?.shortcutOnOpenRunner.runIfConfigured(preferenceKey: ShortcutOnOpenRunner.endPreferenceKey) ?? false
-            })
+        shortcutLifecycle = FocusShortcutLifecycle(runStart: focusShortcutRunner.start, runEnd: focusShortcutRunner.end)
         if !preview { focusMonitor = FocusReminderMonitor(model: model, store: focusTargets) }
         panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: compactSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Still"
@@ -136,7 +131,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Task { @MainActor in self?.updateAppearance() }
         }
         panel.orderFrontRegardless()
-        if !preview { shortcutLifecycle.opened(with: model.timer) }
         if renderSelfTest {
             Task { @MainActor in
                 exit(await RenderSelfTest.run(model: self.model, setExpanded: { self.setExpanded($0) },
@@ -380,11 +374,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !preview else { return .terminateNow }
         guard !terminationPending else { return .terminateLater }
-        if shortcutLifecycle.shouldRunEndOnQuit(timer: model.timer) { shortcutLifecycle.focusCompleted() }
-        guard shortcutOnOpenRunner.hasPendingWork else { return .terminateNow }
-
+        timerObservation?.cancel()
+        shortcutLifecycle?.endSession()
+        guard focusShortcutRunner.finishOnQuit({ [weak self] in self?.finishTerminationRequest() }) else { return .terminateNow }
         terminationPending = true
-        shortcutOnOpenRunner.whenIdle { [weak self] in self?.finishTerminationRequest() }
         let timeout = DispatchWorkItem { [weak self] in self?.finishTerminationRequest() }
         pendingTerminationTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
@@ -392,7 +385,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showTimer()
-        if !preview { shortcutLifecycle.opened(with: model.timer) }
         return true
     }
     func applicationWillTerminate(_ notification: Notification) {
@@ -520,7 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc private func showSettings() {
         setExpanded(false)
-        if settingsWindow == nil { settingsWindow = detailWindow(title: "Still — Preferences", view: PreferencesView(model: model, focusTargets: focusTargets, shortcutOnOpenRunner: shortcutOnOpenRunner)) }
+        if settingsWindow == nil { settingsWindow = detailWindow(title: "Still — Preferences", view: PreferencesView(model: model, focusTargets: focusTargets, focusShortcutRunner: focusShortcutRunner)) }
         settingsWindow?.center(); settingsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

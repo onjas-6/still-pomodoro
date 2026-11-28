@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct PreferencesView: View {
     @ObservedObject var model: AppModel
     let focusTargets: FocusTargetStore
-    @ObservedObject var shortcutOnOpenRunner: ShortcutOnOpenRunner
+    @ObservedObject var focusShortcutRunner: FocusShortcutRunner
     @Environment(\.colorScheme) private var colorScheme
     @StoredViewState private var journalPathDraft = ""
     @StoredViewState private var restMessageDraft = ""
@@ -63,7 +63,7 @@ struct PreferencesView: View {
                 }
                 Text("Type a number, then press Return. Applies to your next session.")
                     .font(.system(size: 10)).foregroundStyle(palette.secondary)
-                FocusShortcutPreferences(runner: shortcutOnOpenRunner, palette: palette)
+                FocusShortcutPreferences(runner: focusShortcutRunner, palette: palette)
             }
 
             alertSettings
@@ -284,14 +284,14 @@ struct PreferencesView: View {
 }
 
 private struct FocusShortcutPreferences: View {
-    @AppStorage(ShortcutOnOpenRunner.openPreferenceKey) private var openShortcutName = ""
-    @AppStorage(ShortcutOnOpenRunner.endPreferenceKey) private var endShortcutName = ""
-    @ObservedObject var runner: ShortcutOnOpenRunner
+    @AppStorage(FocusShortcutRunner.startPreferenceKey) private var startShortcutName = ""
+    @AppStorage(FocusShortcutRunner.endPreferenceKey) private var endShortcutName = ""
+    @ObservedObject var runner: FocusShortcutRunner
     let palette: Palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            shortcutNameField("On open or focus start", text: $openShortcutName)
+            shortcutNameField("On focus start", text: $startShortcutName)
             shortcutNameField("On focus end", text: $endShortcutName)
             Text("Enter Apple shortcut names to control a macOS Focus. Leave a field blank to skip that action.")
                 .font(.system(size: 10)).foregroundStyle(palette.secondary)

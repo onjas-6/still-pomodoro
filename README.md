@@ -29,13 +29,14 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   appends completed focus sessions, preserving your notes and avoiding duplicates.
 - **Focus completion.** Your selected timer sound plays when a focus timer ends. A high-contrast
   completion panel stays visible until you dismiss it or start your break, including when muted.
-- **macOS Focus.** In Preferences, you can connect a pair of Apple shortcuts to open a
-  system Focus when Still opens and turn it off when your focus timer finishes. This
-  keeps the same notification rules in effect when you switch to other apps. The
-  shortcut names are optional and are stored on this Mac. The opening shortcut receives
-  a text file containing the ISO 8601 deadline when a focus timer is running. A shortcut
-  can use that time as the system Focus expiry, including when you quit Still. When there
-  is no running focus deadline, it receives no input. In the ending shortcut, check the
+- **macOS Focus.** In Preferences, enter the names of two Apple shortcuts to turn your
+  system Focus on and off. Still runs the first when you start or resume a focus session.
+  Opening Still or showing the timer leaves your current Focus alone. Finishing or
+  resetting the session, switching to a break, or quitting Still runs the ending shortcut.
+  If Still is force-quit during a session, a background helper runs the ending shortcut.
+  The start shortcut receives the timer's ISO 8601 deadline in a text file. Pausing
+  runs it without a deadline so Focus can stay on until you resume or end the session.
+  Both shortcuts are optional and stored on this Mac. In the ending shortcut, check the
   current Focus before turning it off so a different mode you selected stays active.
 - **Choose your sounds.** In **Preferences → Alerts**, choose and preview separate sounds
   for timer endings and inactivity. Try a felt piano, kalimba, glass bell, or wood block,
@@ -179,6 +180,7 @@ collection and its sources belong outside the source checkout.
 ./scripts/test.sh                              # timer core, including CLT-only Macs
 ./scripts/test-journal.sh                      # Markdown preservation and round-trip checks
 ./scripts/test-inspiration.sh                  # local phrase format and validation
+./scripts/test-focus-shortcuts.sh               # Focus cleanup on worker disconnect
 swift test                                    # XCTest, with full Xcode
 ./scripts/build.sh
 /Applications/Still.app/Contents/MacOS/Still --self-test  # isolated persistence checks

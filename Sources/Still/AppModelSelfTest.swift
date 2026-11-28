@@ -95,36 +95,72 @@ enum AppModelSelfTest {
     private static func testFocusShortcuts(recorder: inout Recorder) {
         var opens = [Date?]()
         var ends = 0
-        var lifecycle = FocusShortcutLifecycle(runOpen: { opens.append($0); return true }, runEnd: { ends += 1; return true })
+        var lifecycle = FocusShortcutLifecycle(runStart: { opens.append($0) }, runEnd: { ends += 1 })
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ready = TimerState(mode: .focus, duration: 60)
-        lifecycle.opened(with: ready)
+        lifecycle.timerChanged(from: ready, to: ready)
+        recorder.check(opens.isEmpty && ends == 0,
+                       "Focus shortcuts: launching or showing an idle app does not activate system Focus")
+
         var running = ready
         running.start(at: now)
         lifecycle.timerChanged(from: ready, to: running)
         lifecycle.timerChanged(from: running, to: running)
-        recorder.check(opens == [nil, now.addingTimeInterval(60)] && ends == 0,
-                       "Focus shortcuts: open immediately, then set the real deadline exactly once")
+        recorder.check(opens == [now.addingTimeInterval(60)] && ends == 0,
+                       "Focus shortcuts: starting activates system Focus with its deadline exactly once")
+
         var paused = running
         paused.pause(at: now.addingTimeInterval(10))
         lifecycle.timerChanged(from: running, to: paused)
         var resumed = paused
         resumed.start(at: now.addingTimeInterval(30))
         lifecycle.timerChanged(from: paused, to: resumed)
-        recorder.check(opens == [nil, running.deadline, nil, now.addingTimeInterval(80)] && ends == 0,
+        recorder.check(opens == [running.deadline, nil, now.addingTimeInterval(80)] && ends == 0,
                        "Focus shortcuts: pause removes the expiry and resume sends the revised deadline")
+
         var completed = resumed
         _ = completed.tick(at: now.addingTimeInterval(80))
         lifecycle.timerChanged(from: resumed, to: completed)
         lifecycle.timerChanged(from: completed, to: completed)
         recorder.check(ends == 1, "Focus shortcuts: completing the countdown ends system Focus once")
+
+        lifecycle.timerChanged(from: completed, to: ready)
+        lifecycle.endSession()
+        recorder.check(ends == 1, "Focus shortcuts: repeated inactive transitions do not end system Focus again")
+
         var rest = TimerState(mode: .shortBreak, duration: 60)
         rest.start(at: now)
-        lifecycle.timerChanged(from: completed, to: rest)
-        recorder.check(opens.count == 4 && ends == 1, "Focus shortcuts: breaks leave the system Focus alone")
-        lifecycle.timerChanged(from: ready, to: running)
-        lifecycle.timerChanged(from: running, to: ready)
-        recorder.check(ends == 2, "Focus shortcuts: cancelling the active session ends the system Focus")
+        lifecycle.timerChanged(from: ready, to: rest)
+        lifecycle.endSession()
+        recorder.check(opens.count == 3 && ends == 1,
+                       "Focus shortcuts: breaks and idle quit leave system Focus alone")
+
+        // Each exit path should run the ending shortcut once, even if an idle
+        // timer update or an app quit follows immediately.
+        for (state, next, label) in [(running, ready, "reset"), (paused, ready, "paused reset"),
+                                     (running, rest, "break"), (running, running, "running quit"),
+                                     (paused, paused, "paused quit")] {
+            let before = ends
+            lifecycle.timerChanged(from: ready, to: running)
+            lifecycle.timerChanged(from: running, to: state)
+            lifecycle.timerChanged(from: state, to: next)
+            lifecycle.endSession()
+            lifecycle.endSession()
+            recorder.check(ends == before + 1, "Focus shortcuts: \(label) ends Focus once")
+        }
+
+        opens.removeAll()
+        ends = 0
+        var restored = FocusShortcutLifecycle(runStart: { opens.append($0) }, runEnd: { ends += 1 })
+        restored.timerChanged(from: running, to: running)
+        restored.timerChanged(from: running, to: paused)
+        restored.timerChanged(from: paused, to: ready)
+        restored.endSession()
+        recorder.check(opens.isEmpty && ends == 0, "Focus shortcuts: restoring a timer leaves system Focus alone")
+        restored.timerChanged(from: paused, to: resumed)
+        restored.timerChanged(from: resumed, to: completed)
+        recorder.check(opens == [resumed.deadline] && ends == 1,
+                       "Focus shortcuts: explicitly resuming a restored timer manages Focus again")
     }
 
     private static func testStayAwake(in directory: URL, recorder: inout Recorder) {
