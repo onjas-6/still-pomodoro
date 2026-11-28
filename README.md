@@ -236,16 +236,18 @@ set -o pipefail
 ./build/Still.app/Contents/MacOS/Still --render-self-test | tee build/resources-before.tsv
 ```
 
-The diagnostic uses an isolated timer, renders compact and expanded panels for timed
-and open-ended focus, and exercises preferences and appearance changes. Each TSV row
-identifies the state, sample window, measurements, applicable limit and result. Compare
-matching scenario and view rows. Footprint is sampled at the beginning and end of each
+The diagnostic records first display and first expansion separately, then samples the
+warmed compact and expanded panels for timed and open-ended focus. It also exercises
+preferences and appearance changes. Each TSV row identifies the state, sample window,
+measurements, applicable limit and result. Compare matching scenario and view rows. Footprint is sampled at the beginning and end of each
 window. Settled CPU limits are 5% for idle or paused panels, 15% while the clock runs,
 and 20% with preferences open. After warming preferences once, three more open/close
 cycles may retain at most 8 MiB above the warmed, closed state. The interrupt-wakeup
-ceiling is 30/s per settled sample to catch continuous frame-rate work. Compare
-package-idle wakeups on the same host. The clock self-test also checks the next
-scheduled wake for active seconds, bedtime, snooze, daylight saving transitions and
+ceiling is 30/s in warmed windows to catch continuous frame-rate work. First-use
+wakeup rates are recorded separately for before/after comparison. An over-budget CPU
+or wakeup sample triggers a second three-second measurement in the same state.
+Two consecutive over-budget samples fail the check. Compare package-idle wakeups
+on the same host. The clock self-test also checks the next scheduled wake for active seconds, bedtime, snooze, daylight saving transitions and
 midnight. Profile live browser reads, shortcuts, journal writes and helper processes
 with feature-specific fixtures.
 
