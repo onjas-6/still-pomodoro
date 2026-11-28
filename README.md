@@ -198,14 +198,56 @@ Tests use temporary data. On a logged-in Mac, also run
 and expanding/collapsing against a real native window. This opens an isolated preview
 and does not change your timer, journal, or saved window position.
 
-`/Applications/Still.app/Contents/MacOS/Still --render-self-test` checks CPU use across
-ready, running, paused, and completed panels, plus settings closure and appearance
-changes. It uses an isolated preview model and temporary data path. Its generous
-50% CPU threshold detects sustained layout loops, not frame-rate performance;
-check actual dragging and click-to-expand on a logged-in Mac as well.
-
 Run `swift scripts/generate-assets.swift --alert-sounds` to regenerate the four instrument sounds.
 Run it without arguments to regenerate all assets.
+
+### Feature resource acceptance
+
+Every feature needs a resource check before it ships. The macOS CI job runs the Release
+benchmark on every push and pull request and uploads the per-scenario report as
+`Still-resource-report`. The same benchmark runs on a Mac with a graphical login.
+
+1. **Capture a baseline.** Before changing the feature, build the starting revision and
+   run the commands below. Keep the report with the commit ID, Mac model, macOS version
+   and power source. Use the same machine, settings and sample scenario for the candidate.
+   Run one benchmark at a time. For a new feature, compare with its closest existing
+   workflow and compare idle before activation with idle after teardown.
+2. **Exercise the feature.** Include its normal entry point, active use, and pause,
+   close or completion. Exercise hidden operation when supported and reopen the feature
+   to check for retained work. Add a scenario for any new execution path. Use a temporary journal to count
+   writes or a controlled browser fixture to count accessibility queries. Include
+   helper processes in the measurement when the change starts one.
+3. **Inspect the cost.** Compare steady CPU as a percentage of one core, process memory
+   footprint in MiB, and interrupt and package-idle wakeups per second. For new timers,
+   observers, tasks or polling, verify when they start and stop. For background file or
+   network access, verify what triggers requests and how often they repeat.
+4. **Decide and report.** All budget checks and the feature's functional tests must pass.
+   Repeat an unexpected increase on both builds under the same conditions. Treat an
+   increase outside baseline run-to-run variation as a regression. Reduce avoidable work,
+   then rerun. Include before/after numbers, the optimization considered and its outcome
+   in the PR or completion note. Document the feature requirement and measured cost
+   of any intentional increase. Budget changes require their own measurement and rationale.
+
+Run this on each revision, changing the report filename for the second run.
+
+```bash
+STILL_INSTALL_PATH=build/Still.app ./scripts/build.sh release
+set -o pipefail
+./build/Still.app/Contents/MacOS/Still --render-self-test | tee build/resources-before.tsv
+```
+
+The diagnostic uses an isolated timer, renders compact and expanded panels for timed
+and open-ended focus, and exercises preferences and appearance changes. Each TSV row
+identifies the state, sample window, measurements, applicable limit and result. Compare
+matching scenario and view rows. Footprint is sampled at the beginning and end of each
+window. Settled CPU limits are 5% for idle or paused panels, 15% while the clock runs,
+and 20% with preferences open. After warming preferences once, three more open/close
+cycles may retain at most 8 MiB above the warmed, closed state. The interrupt-wakeup
+ceiling is 30/s per settled sample to catch continuous frame-rate work. Compare
+package-idle wakeups on the same host. The clock self-test also checks the next
+scheduled wake for active seconds, bedtime, snooze, daylight saving transitions and
+midnight. Profile live browser reads, shortcuts, journal writes and helper processes
+with feature-specific fixtures.
 
 ## Design references
 

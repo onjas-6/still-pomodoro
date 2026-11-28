@@ -27,7 +27,11 @@ private enum JournalSyncResult: Sendable {
 
 @MainActor
 final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    @Published private(set) var timer = TimerState()
+    @Published private(set) var timer = TimerState() {
+        didSet {
+            if timer.phase != oldValue.phase { scheduleClock() }
+        }
+    }
     @Published private(set) var sessions: [FocusSession] = []
     @Published var preferences = Preferences()
     @Published private(set) var now = Date()
@@ -41,14 +45,14 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     @Published var journalError: String?
     @Published private(set) var journalIsBusy = false
     var onWindowPreferencesChanged: (() -> Void)?
-    private var pulse: AnyCancellable?
+    private let clock = DispatchSource.makeTimerSource(queue: .main)
+    private var clockChanges: AnyCancellable?
     let playTone: (AlertTone) -> Void
     private var notificationGeneration = 0
     private var restNotificationGeneration = 0
     private var hasNotificationPermission = false
     private var systemChimeScheduled = false
     private var restSnoozedUntil: Date?
-    private var lastRestCheckSecond: Int?
     private var canSave = true
     private var journalPathIntent = 0
     private var pendingJournalPath: String?
@@ -84,10 +88,19 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         if let session = timer.tick(at: now) { add(session) }
         if restoringRunningTimer && timer.phase == .completed { persist() }
         refreshRestReminder(to: now)
-        pulse = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] date in
-            self?.refreshClock(to: date)
+        clock.setEventHandler { [weak self] in
+            guard let self else { return }
+            let date = Date()
+            self.refreshClock(to: date)
+            self.scheduleClock(after: date)
         }
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
+        scheduleClock()
+        clock.resume()
+        clockChanges = Publishers.Merge3(
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
+            NotificationCenter.default.publisher(for: .NSSystemClockDidChange),
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)
+        ).receive(on: RunLoop.main).sink { [weak self] _ in self?.clockChanged() }
         if managesSystemNotifications {
             // Older releases used one-off timer IDs. Remove only those legacy requests;
             // the new daily rest reminder has its own stable identifier.
@@ -239,6 +252,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         onWindowPreferencesChanged?()
         syncNotification(requestPermission: false)
         refreshRestReminder(to: Date())
+        scheduleClock()
         syncRestNotification()
     }
     func advance(to date: Date) {
@@ -280,27 +294,44 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     func shouldPlayDirectChime(for completedMode: TimerMode) -> Bool {
         completedMode.isFocus && preferences.soundEnabled
     }
-    func refreshClock(to date: Date) {
-        let second = Int(date.timeIntervalSince1970)
-        if lastRestCheckSecond != second {
-            lastRestCheckSecond = second
-            refreshRestReminder(to: date)
+    private func scheduleClock(after date: Date = Date()) {
+        let delay = nextClockUpdate(after: date).timeIntervalSinceNow
+        clock.schedule(wallDeadline: .now() + max(0.001, delay), leeway: .milliseconds(20))
+    }
+
+    func nextClockUpdate(after date: Date, calendar: Calendar = .current) -> Date {
+        if timer.phase == .running {
+            if let deadline = timer.deadline {
+                let remaining = deadline.timeIntervalSince(date)
+                // The countdown rounds up. Its last display boundary is the actual deadline.
+                if remaining <= 1 { return deadline }
+                return deadline.addingTimeInterval(1 - ceil(remaining))
+            }
+            let elapsed = timer.elapsed(at: date)
+            return date.addingTimeInterval(1 - elapsed.truncatingRemainder(dividingBy: 1))
         }
-        // Keep the 250 ms deadline check, but invalidate the UI only when a shown
-        // second changes. Paused/ready/completed clocks only refresh at midnight.
+        var next = RestSchedule.nextClockBoundary(after: date, preferences: preferences, calendar: calendar)
+        if let restSnoozedUntil, restSnoozedUntil > date { next = min(next, restSnoozedUntil) }
+        return next
+    }
+
+    func refreshClock(to date: Date) {
+        refreshRestReminder(to: date)
         if (timer.phase == .running && displayedSeconds(at: date) != displayedSeconds(at: now))
             || !Calendar.current.isDate(date, inSameDayAs: now) {
             advance(to: date)
         }
     }
-    @objc private func woke() {
+    private func clockChanged() {
         let date = Date()
         advance(to: date)
         refreshRestReminder(to: date)
+        scheduleClock()
     }
     func snoozeRestReminder(at date: Date = Date()) {
         restSnoozedUntil = date.addingTimeInterval(5 * 60)
         refreshRestReminder(to: date)
+        scheduleClock()
     }
     private func refreshRestReminder(to date: Date) {
         let inWindow = preferences.restReminderEnabled && RestSchedule.contains(

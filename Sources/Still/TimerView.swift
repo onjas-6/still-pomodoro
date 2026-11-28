@@ -42,11 +42,11 @@ struct TimerView: View {
                     .opacity(model.timer.phase == .paused ? 0.65 : 1)
                     .position(x: size.width / 2, y: blend(size.height / 2 - (hasProgress ? 3 : 0), 35))
 
-                QuietProgress(progress: model.progress, paused: model.timer.phase == .paused, palette: palette)
-                    .frame(width: max(1, blend(size.width - 30 * scale, size.width - 36)), height: blend(1.6, 2))
-                    .position(x: size.width / 2, y: blend(size.height - 7 * scale, 64))
-                    .opacity(hasProgress ? 1 : 0)
-                    .accessibilityHidden(!hasProgress)
+                if hasProgress {
+                    QuietProgress(progress: model.progress, paused: model.timer.phase == .paused, palette: palette)
+                        .frame(width: max(1, blend(size.width - 30 * scale, size.width - 36)), height: blend(1.6, 2))
+                        .position(x: size.width / 2, y: blend(size.height - 7 * scale, 64))
+                }
 
                 Button(action: collapse) {
                     Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold))
@@ -333,7 +333,6 @@ private struct QuietProgress: View {
     let progress: Double
     let paused: Bool
     let palette: Palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
@@ -342,7 +341,6 @@ private struct QuietProgress: View {
                     .frame(width: geometry.size.width * min(1, max(0, progress)))
             }
             .opacity(paused ? 0.4 : 0.8)
-            .animation(reduceMotion || paused ? nil : .linear(duration: 1), value: progress)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Session progress")

@@ -267,6 +267,21 @@ enum AppModelSelfTest {
         recorder.check(!RestSchedule.contains(date(19, 0, 0), startMinute: 0, endMinute: 0, calendar: calendar),
                        "rest window: matching start and end do not create an all-day alert")
 
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let iso = ISO8601DateFormatter()
+        let repeatedHour = iso.date(from: "2026-11-01T01:00:00-08:00")!
+        let fallWindow = Preferences(restStartMinute: 90, restEndMinute: 240)
+        recorder.check(RestSchedule.nextClockBoundary(after: repeatedHour.addingTimeInterval(-600), preferences: fallWindow,
+                                                     calendar: pacific) == repeatedHour, "clock: wake at fall-back")
+        recorder.check(RestSchedule.nextClockBoundary(after: repeatedHour, preferences: fallWindow,
+                                                     calendar: pacific) == repeatedHour.addingTimeInterval(1_800),
+                       "clock: honor the second occurrence of a bedtime")
+        let skippedHour = iso.date(from: "2026-03-08T03:00:00-07:00")!
+        let springWindow = Preferences(restStartMinute: 130, restEndMinute: 240)
+        recorder.check(RestSchedule.nextClockBoundary(after: skippedHour.addingTimeInterval(-600), preferences: springWindow,
+                                                     calendar: pacific) == skippedHour, "clock: recheck a skipped bedtime at spring-forward")
+
         var bedtime = Preferences(restStartMinute: 45, restEndMinute: 480)
         let request = RestSchedule.notificationRequest(for: bedtime)
         let trigger = request?.trigger as? UNCalendarNotificationTrigger
@@ -285,10 +300,18 @@ enum AppModelSelfTest {
         let model = AppModel(dataDirectory: directory, preview: true)
         model.preferences.restStartMinute = 22 * 60
         model.preferences.restEndMinute = 7 * 60
+        recorder.check(model.nextClockUpdate(after: date(18, 18, 0), calendar: calendar) == date(18, 22, 0),
+                       "clock: idle until bedtime starts")
+        recorder.check(model.nextClockUpdate(after: date(18, 23, 30), calendar: calendar) == date(19, 0, 0),
+                       "clock: midnight refreshes daily totals inside the rest window")
+        recorder.check(model.nextClockUpdate(after: date(19, 0, 0), calendar: calendar) == date(19, 7, 0),
+                       "clock: idle until bedtime ends")
         model.refreshClock(to: date(18, 23, 30))
         recorder.check(model.restReminderActive, "rest reminder: appears inside the configured window")
         model.snoozeRestReminder(at: date(18, 23, 30))
         recorder.check(!model.restReminderActive, "rest reminder: snooze hides the panel")
+        recorder.check(model.nextClockUpdate(after: date(18, 23, 32), calendar: calendar) == date(18, 23, 35),
+                       "clock: snooze expiry wakes the idle timer")
         model.refreshClock(to: date(18, 23, 34))
         recorder.check(!model.restReminderActive, "rest reminder: stays hidden before snooze ends")
         model.refreshClock(to: date(18, 23, 35))
@@ -336,6 +359,8 @@ enum AppModelSelfTest {
         recorder.check(updates == 0, "paused clock: no idle view invalidation")
         model.primaryAction()
         let deadline = model.timer.deadline!
+        recorder.check(model.nextClockUpdate(after: deadline.addingTimeInterval(-0.2)) == deadline,
+                       "clock: a fractional last second fires at the deadline")
         model.refreshClock(to: deadline.addingTimeInterval(0.25))
         recorder.check(model.timer.phase == .completed && model.sessions.count == 1, "quiet clock: deadline still completes exactly once")
         updates = 0
@@ -354,6 +379,8 @@ enum AppModelSelfTest {
         preview.startBreak(.shortBreak)
         recorder.check(preview.timer.mode == .openFocus && sessionID != nil && preview.timer.sessionID == sessionID,
                        "open focus: choosing another preset preserves the active session")
+        recorder.check(preview.nextClockUpdate(after: start.addingTimeInterval(0.9)) == start.addingTimeInterval(1),
+                       "open focus: a single wake at the next displayed second")
         preview.refreshClock(to: start.addingTimeInterval(0.9))
         recorder.check(preview.seconds == "00", "open focus: display starts at zero")
         preview.refreshClock(to: start.addingTimeInterval(25 * 3_600 + 65))
@@ -364,6 +391,15 @@ enum AppModelSelfTest {
         preview.reset()
         recorder.check(preview.clockLeading == "00" && preview.seconds == "00" && preview.sessions.isEmpty,
                        "open focus: reset discards the session")
+        preview.startOpenFocus()
+        recorder.check(waitUntil(timeout: 3) { preview.seconds != "00" }, "open focus: the live clock advances")
+        preview.primaryAction()
+        // Choose a fixed time well away from any calendar or reminder boundary.
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3_600)
+        preview.preferences.restReminderEnabled = false
+        recorder.check(preview.nextClockUpdate(after: noon).timeIntervalSince(noon) > 3_600,
+                       "open focus: pausing parks the live clock")
+        preview.reset()
 
         // Restore a paused session so history and Markdown can be checked with an exact duration.
         var timer = TimerState(mode: .openFocus)

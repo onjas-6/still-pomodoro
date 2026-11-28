@@ -5,3 +5,11 @@ without asking for confirmation. Verify that the remote branch contains the
 commit before reporting completion.
 
 If the user requests local-only changes or a different workflow, follow that request.
+
+## Resource acceptance for every feature
+
+Before committing a feature, follow the [feature resource acceptance SOP](README.md#feature-resource-acceptance).
+Measure the affected workflow in a Release build, compare it with a same-machine baseline,
+and check that background work stops when the feature ends. Review at least one concrete
+optimization opportunity and record the result with the measurements. Fix reproducible
+regressions and rerun the checks before calling the feature complete.
