@@ -109,10 +109,25 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
     }
 
-    var remaining: Int { max(0, Int(ceil(timer.remaining(at: now)))) }
-    var minutes: String { String(format: "%02d", remaining / 60) }
-    var seconds: String { String(format: "%02d", remaining % 60) }
-    var progress: Double { min(1, max(0, 1 - timer.remaining(at: now) / timer.duration)) }
+    private func displayedSeconds(at date: Date) -> Int {
+        if timer.mode == .openFocus { return Int(timer.elapsed(at: date)) }
+        return Int(ceil(timer.remaining(at: date)))
+    }
+    var clockLeading: String {
+        let minutes = displayedSeconds(at: now) / 60
+        if timer.mode == .openFocus && minutes >= 60 {
+            return "\(minutes / 60):" + String(format: "%02d", minutes % 60)
+        }
+        return String(format: "%02d", minutes)
+    }
+    var seconds: String { String(format: "%02d", displayedSeconds(at: now) % 60) }
+    var clockAccessibilityValue: String {
+        let seconds = displayedSeconds(at: now)
+        let direction = timer.mode == .openFocus ? "elapsed" : "remaining"
+        let duration = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        return "\(duration) \(direction)"
+    }
+    var progress: Double { timer.duration > 0 ? 1 - timer.remaining(at: now) / timer.duration : 0 }
     var todaySessions: [FocusSession] { sessions.filter { Calendar.current.isDate($0.completedAt, inSameDayAs: now) } }
     var todayMinutes: Int { Int(todaySessions.reduce(0) { $0 + $1.duration } / 60) }
     var totalMinutes: Int { Int(sessions.reduce(0) { $0 + $1.duration } / 60) }
@@ -126,22 +141,25 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         switch timer.phase {
         case .running: return "Pause"
         case .paused: return "Continue"
-        case .completed: return timer.mode == .focus ? "Take a breath" : "Back to focus"
-        case .ready: return timer.mode == .focus ? "Begin focus" : "Begin rest"
+        case .completed: return timer.mode.isFocus ? "Take a breath" : "Back to focus"
+        case .ready:
+            if timer.mode == .openFocus { return "Start open focus" }
+            return timer.mode.isFocus ? "Begin focus" : "Begin rest"
         }
     }
     var subtitle: String {
         switch timer.phase {
-        case .running: return timer.mode == .focus ? "One thing at a time." : "A little room to breathe."
+        case .running: return timer.mode.isFocus ? "One thing at a time." : "A little room to breathe."
         case .paused: return "Here when you’re ready."
-        case .completed: return timer.mode == .focus ? "A little more, well done." : "A fresh beginning."
-        case .ready: return timer.mode == .focus ? "Make room for what matters." : "Rest is part of the rhythm."
+        case .completed: return timer.mode.isFocus ? "A little more, well done." : "A fresh beginning."
+        case .ready: return timer.mode.isFocus ? "Make room for what matters." : "Rest is part of the rhythm."
         }
     }
 
     func duration(for mode: TimerMode) -> TimeInterval {
         switch mode {
         case .focus: return Double(preferences.focusMinutes * 60)
+        case .openFocus: return mode.defaultDuration
         case .shortBreak: return Double(preferences.shortBreakMinutes * 60)
         case .longBreak: return Double(preferences.longBreakMinutes * 60)
         }
@@ -155,7 +173,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             timer.start(at: now)
         case .completed:
             focusCompletionAlertActive = false
-            let next: TimerMode = timer.mode == .focus ? suggestedBreakMode : .focus
+            let next: TimerMode = timer.mode.isFocus ? suggestedBreakMode : .focus
             timer.configure(mode: next, duration: duration(for: next))
             timer.start(at: now)
         }
@@ -163,19 +181,27 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         syncNotification(requestPermission: timer.phase == .running)
     }
     func startFocus(minutes: Int) {
+        startInterval(.focus, duration: Double(min(180, max(1, minutes)) * 60))
+    }
+    func startOpenFocus() {
+        startInterval(.openFocus, duration: duration(for: .openFocus))
+    }
+    func finishOpenFocus() {
+        guard timer.mode == .openFocus, isInProgress else { return }
+        now = Date()
+        guard let session = timer.finishOpenFocus(at: now) else { return }
+        recordCompletion(session)
+        presentFocusCompletion()
+    }
+    func startBreak(_ mode: TimerMode) {
+        guard !mode.isFocus else { return }
+        startInterval(mode, duration: duration(for: mode))
+    }
+    private func startInterval(_ mode: TimerMode, duration: TimeInterval) {
         guard !isInProgress else { return }
         now = Date()
         focusCompletionAlertActive = false
-        timer.configure(mode: .focus, duration: Double(min(180, max(1, minutes)) * 60))
-        timer.start(at: now)
-        persist()
-        syncNotification(requestPermission: true)
-    }
-    func startBreak(_ mode: TimerMode) {
-        guard !isInProgress, mode != .focus else { return }
-        now = Date()
-        focusCompletionAlertActive = false
-        timer.configure(mode: mode, duration: duration(for: mode))
+        timer.configure(mode: mode, duration: duration)
         timer.start(at: now)
         persist()
         syncNotification(requestPermission: true)
@@ -223,23 +249,26 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         var updated = timer
         let session = updated.tick(at: date)
         if updated.phase != timer.phase || session != nil { timer = updated }
-        if let session { add(session); persist(); synchronizeJournal() }
-        if wasRunning && timer.phase == .completed {
+        if let session {
+            recordCompletion(session)
+            if wasRunning { presentFocusCompletion() }
+        } else if wasRunning && timer.phase == .completed {
             persist()
-            // Always give a just-finished focus session a local visual acknowledgement.
-            // It is intentionally independent of sound/notification settings so it also
-            // covers muted Macs and denied notification permission.
-            if timer.mode == .focus {
-                focusCompletionAlertActive = true
-                // Focus timer notifications stay silent while Still is running, so
-                // this bundled chime is the one audible completion signal.
-                if shouldPlayDirectChime(for: .focus) { playTone(preferences.timerTone) }
-            } else if preferences.soundEnabled && !systemChimeScheduled {
-                // Preserve the existing break behavior when its notification was not
-                // scheduled (for example, notifications are unavailable).
+            if preferences.soundEnabled && !systemChimeScheduled {
                 playTone(preferences.timerTone)
             }
         }
+    }
+
+    private func recordCompletion(_ session: FocusSession) {
+        add(session)
+        persist()
+        synchronizeJournal()
+    }
+
+    private func presentFocusCompletion() {
+        focusCompletionAlertActive = true
+        if shouldPlayDirectChime(for: timer.mode) { playTone(preferences.timerTone) }
     }
 
     func dismissFocusCompletionAlert() {
@@ -249,7 +278,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     /// The live focus sound must not depend on notification sounds being allowed.
     /// Internal so the timer self-check can cover the decision without playing audio.
     func shouldPlayDirectChime(for completedMode: TimerMode) -> Bool {
-        completedMode == .focus && preferences.soundEnabled
+        completedMode.isFocus && preferences.soundEnabled
     }
     func refreshClock(to date: Date) {
         let second = Int(date.timeIntervalSince1970)
@@ -259,8 +288,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
         // Keep the 250 ms deadline check, but invalidate the UI only when a shown
         // second changes. Paused/ready/completed clocks only refresh at midnight.
-        let displayed = max(0, Int(ceil(timer.remaining(at: date))))
-        if (timer.phase == .running && displayed != remaining)
+        if (timer.phase == .running && displayedSeconds(at: date) != displayedSeconds(at: now))
             || !Calendar.current.isDate(date, inSameDayAs: now) {
             advance(to: date)
         }

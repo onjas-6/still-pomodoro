@@ -39,6 +39,7 @@ enum AppModelSelfTest {
             testBackgroundJournalImportAndCompletion(in: root.appendingPathComponent("journal-worker", isDirectory: true), recorder: &recorder)
             testLocalInspiration(in: root.appendingPathComponent("inspiration", isDirectory: true), recorder: &recorder)
             testQuietClock(in: root.appendingPathComponent("quiet-clock", isDirectory: true), recorder: &recorder)
+            try testOpenFocus(in: root.appendingPathComponent("open-focus"), recorder: &recorder)
             testRestReminder(in: root.appendingPathComponent("rest-reminder", isDirectory: true), recorder: &recorder)
             testStayAwake(in: root.appendingPathComponent("stay-awake", isDirectory: true), recorder: &recorder)
         } catch {
@@ -46,7 +47,7 @@ enum AppModelSelfTest {
         }
 
         if recorder.failures.isEmpty {
-            print("AppModel self-test passed: 21 test groups")
+            print("AppModel self-test passed")
             return 0
         }
 
@@ -117,6 +118,29 @@ enum AppModelSelfTest {
         lifecycle.timerChanged(from: paused, to: resumed)
         recorder.check(opens == [running.deadline, nil, now.addingTimeInterval(80)] && ends == 0,
                        "Focus shortcuts: pause removes the expiry and resume sends the revised deadline")
+
+        var openOpens = [Date?]()
+        var openEnds = 0
+        var openLifecycle = FocusShortcutLifecycle(runStart: { openOpens.append($0) }, runEnd: { openEnds += 1 })
+        var openFocus = TimerState(mode: .openFocus, duration: 60)
+        openFocus.start(at: now)
+        openLifecycle.timerChanged(from: ready, to: openFocus)
+        openLifecycle.timerChanged(from: openFocus, to: openFocus)
+        recorder.check(openFocus.deadline == nil && openOpens == [nil] && openEnds == 0,
+                       "Focus shortcuts: open focus activates system Focus once without an expiry")
+
+        var openPaused = openFocus
+        openPaused.pause(at: now.addingTimeInterval(10))
+        var openResumed = openPaused
+        openResumed.start(at: now.addingTimeInterval(30))
+        openLifecycle.timerChanged(from: openFocus, to: openPaused)
+        openLifecycle.timerChanged(from: openPaused, to: openResumed)
+        var openFinished = openResumed
+        _ = openFinished.finishOpenFocus(at: now.addingTimeInterval(40))
+        openLifecycle.timerChanged(from: openResumed, to: openFinished)
+        openLifecycle.endSession()
+        recorder.check(openOpens == [nil, nil, nil] && openEnds == 1,
+                       "Focus shortcuts: open focus preserves pause, resume, and finish behavior")
 
         var completed = resumed
         _ = completed.tick(at: now.addingTimeInterval(80))
@@ -304,7 +328,7 @@ enum AppModelSelfTest {
         for fraction in [0.25, 0.5, 0.75] { model.refreshClock(to: start.addingTimeInterval(fraction)) }
         recorder.check(updates == 0, "running clock: unchanged displayed second does not publish")
         model.refreshClock(to: start.addingTimeInterval(1))
-        recorder.check(model.remaining == 59 && updates == 1, "running clock: one publication per displayed second")
+        recorder.check(model.seconds == "59" && updates == 1, "running clock: one publication per displayed second")
 
         model.primaryAction()
         updates = 0
@@ -319,6 +343,53 @@ enum AppModelSelfTest {
         recorder.check(updates == 0 && model.sessions.count == 1, "completed clock: no publication or duplicate session")
         model.refreshClock(to: Calendar.current.date(byAdding: .day, value: 1, to: model.now)!)
         recorder.check(updates == 1, "idle clock: daily statistics refresh at midnight")
+    }
+
+    private static func testOpenFocus(in directory: URL, recorder: inout Recorder) throws {
+        let preview = AppModel(dataDirectory: directory, preview: true)
+        preview.startOpenFocus()
+        let start = preview.now
+        let sessionID = preview.timer.sessionID
+        preview.startFocus(minutes: 5)
+        preview.startBreak(.shortBreak)
+        recorder.check(preview.timer.mode == .openFocus && sessionID != nil && preview.timer.sessionID == sessionID,
+                       "open focus: choosing another preset preserves the active session")
+        preview.refreshClock(to: start.addingTimeInterval(0.9))
+        recorder.check(preview.seconds == "00", "open focus: display starts at zero")
+        preview.refreshClock(to: start.addingTimeInterval(25 * 3_600 + 65))
+        recorder.check(preview.clockLeading == "25:01" && preview.seconds == "05" && preview.timer.phase == .running,
+                       "open focus: the display keeps counting past a day")
+        recorder.check(preview.sessions.isEmpty && !preview.focusCompletionAlertActive,
+                       "open focus: no automatic completion or alert")
+        preview.reset()
+        recorder.check(preview.clockLeading == "00" && preview.seconds == "00" && preview.sessions.isEmpty,
+                       "open focus: reset discards the session")
+
+        // Restore a paused session so history and Markdown can be checked with an exact duration.
+        var timer = TimerState(mode: .openFocus)
+        let baseline = Date(timeIntervalSince1970: 1_800_000_000)
+        timer.start(at: baseline)
+        timer.pause(at: baseline.addingTimeInterval(3_725.5))
+        try write(archive: LocalArchive(timer: timer), to: archiveURL(in: directory))
+        var tones: [AlertTone] = []
+        let model = AppModel(dataDirectory: directory, syncJournalOnLaunch: false, playTone: { tones.append($0) })
+        model.savePreferences()
+        model.finishOpenFocus()
+        model.finishOpenFocus()
+        recorder.check(model.timer.phase == .completed && model.clockLeading == "1:02" && model.seconds == "05",
+                       "open focus: finishing a restored paused timer preserves the elapsed display")
+        recorder.check(model.sessions.count == 1 && model.sessions.first?.duration == 3_725.5 && model.totalMinutes == 62,
+                       "open focus: history counts the active time exactly once")
+        recorder.check(model.focusCompletionAlertActive && tones.count == 1, "open focus: finish acknowledges the session once")
+        recorder.check(waitForJournal(model), "open focus: Markdown sync reaches idle")
+        let journal = try MarkdownJournal.read(from: URL(fileURLWithPath: model.preferences.journalPath))
+        recorder.check(journal == model.sessions, "open focus: Markdown retains the measured duration and identity")
+        let restored = AppModel(dataDirectory: directory, syncJournalOnLaunch: false)
+        recorder.check(restored.sessions.count == 1 && restored.sessions.first?.id == timer.sessionID,
+                       "open focus: the finished session restores once")
+        model.primaryAction()
+        recorder.check(model.timer.mode == .shortBreak && model.timer.deadline != nil,
+                       "open focus: the completion action starts a timed break")
     }
 
     private static func testCompletedFocusPersistsOnce(in directory: URL, recorder: inout Recorder) {

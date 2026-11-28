@@ -6,13 +6,21 @@ import Foundation
 /// The kind of interval the timer is currently configured to run.
 public enum TimerMode: String, Codable, CaseIterable, Sendable {
     case focus
+    case openFocus
     case shortBreak
     case longBreak
+
+    /// Both timed and open-ended intervals are focus sessions.
+    public var isFocus: Bool {
+        self == .focus || self == .openFocus
+    }
 
     public var title: String {
         switch self {
         case .focus:
             return "Focus"
+        case .openFocus:
+            return "Open Focus"
         case .shortBreak:
             return "Short Break"
         case .longBreak:
@@ -24,6 +32,8 @@ public enum TimerMode: String, Codable, CaseIterable, Sendable {
         switch self {
         case .focus:
             return 30 * 60
+        case .openFocus:
+            return 0
         case .shortBreak:
             return 5 * 60
         case .longBreak:
@@ -57,8 +67,9 @@ public struct FocusSession: Codable, Identifiable, Equatable, Sendable {
 
 /// A date-based, pause-aware timer state machine.
 ///
-/// Running timers use an absolute deadline rather than decrementing a counter.
-/// Consequently, `remaining(at:)` is accurate after sleep, wake, and app relaunch.
+/// Countdown timers use an absolute deadline rather than decrementing a counter;
+/// open-focus timers accumulate only their active segments. Consequently, both
+/// `remaining(at:)` and `elapsed(at:)` are accurate after sleep, wake, and relaunch.
 public struct TimerState: Codable, Sendable {
     /// A custom duration is bounded to prevent corrupt persisted values from creating
     /// unusable timers. Zero, negative, and non-finite values restore the mode default.
@@ -77,6 +88,12 @@ public struct TimerState: Codable, Sendable {
     // completed timer remain idempotent after it is restored from disk.
     private var completionDate: Date?
     private var completionDelivered: Bool
+    // Open focus has no deadline. Keep its active work separately from wall-clock
+    // time so time spent paused never becomes part of a saved session.
+    private var openFocusElapsed: TimeInterval
+    // This is stored as a numeric reference date to retain sub-second precision even
+    // when an application's JSON encoder uses an ISO-8601 date strategy.
+    private var segmentStartSeconds: TimeInterval?
 
     public init(mode: TimerMode = .focus, duration: TimeInterval? = nil) {
         let normalizedDuration = Self.normalizedDuration(duration, for: mode)
@@ -89,32 +106,23 @@ public struct TimerState: Codable, Sendable {
         self.sessionID = nil
         self.completionDate = nil
         self.completionDelivered = true
+        self.openFocusElapsed = 0
+        self.segmentStartSeconds = nil
     }
 
     /// Begins a new interval or resumes a paused one. Repeated starts while already
     /// running, or starts after completion, do not alter the state.
     public mutating func start(at date: Date) {
-        switch phase {
-        case .ready:
-            phase = .running
+        guard phase == .ready || phase == .paused else { return }
+        if phase == .ready {
             startedAt = date
+            sessionID = mode.isFocus ? UUID() : nil
+        }
+        phase = .running
+        if mode == .openFocus {
+            segmentStartSeconds = date.timeIntervalSinceReferenceDate
+        } else {
             deadline = date.addingTimeInterval(remaining)
-            sessionID = mode == .focus ? UUID() : nil
-            completionDate = nil
-            completionDelivered = true
-
-        case .paused:
-            phase = .running
-            deadline = date.addingTimeInterval(remaining)
-            if startedAt == nil {
-                startedAt = date
-            }
-            if mode == .focus && sessionID == nil {
-                sessionID = UUID()
-            }
-
-        case .running, .completed:
-            break
         }
     }
 
@@ -124,13 +132,16 @@ public struct TimerState: Codable, Sendable {
     public mutating func pause(at date: Date) {
         guard phase == .running else { return }
 
-        let updatedRemaining = remaining(at: date)
-        if updatedRemaining == 0 {
-            complete(at: deadline ?? date)
-            return
+        if mode == .openFocus {
+            openFocusElapsed = elapsed(at: date)
+            segmentStartSeconds = nil
+        } else {
+            remaining = remaining(at: date)
+            if remaining == 0 {
+                complete(at: deadline ?? date)
+                return
+            }
         }
-
-        remaining = updatedRemaining
         deadline = nil
         phase = .paused
     }
@@ -144,6 +155,8 @@ public struct TimerState: Codable, Sendable {
         sessionID = nil
         completionDate = nil
         completionDelivered = true
+        openFocusElapsed = 0
+        segmentStartSeconds = nil
     }
 
     /// Selects a new interval type and starts it in the ready state.
@@ -155,11 +168,24 @@ public struct TimerState: Codable, Sendable {
 
     /// Calculates the remaining interval at a given instant without mutating state.
     public func remaining(at date: Date) -> TimeInterval {
+        guard mode != .openFocus else { return 0 }
         guard phase == .running, let deadline else {
             return Self.clampedRemaining(remaining, duration: duration)
         }
 
         return Self.clampedRemaining(deadline.timeIntervalSince(date), duration: duration)
+    }
+
+    /// Returns active timer time at `date`. Open-focus timers exclude every paused
+    /// interval; countdown timers report elapsed configured time.
+    public func elapsed(at date: Date) -> TimeInterval {
+        guard mode == .openFocus else {
+            return max(0, duration - remaining(at: date))
+        }
+
+        guard phase == .running, let segmentStartSeconds else { return openFocusElapsed }
+        let elapsed = openFocusElapsed + max(0, date.timeIntervalSinceReferenceDate - segmentStartSeconds)
+        return elapsed < Double(Int.max) ? elapsed : openFocusElapsed
     }
 
     /// Updates a running timer and returns its completed focus session exactly once.
@@ -169,7 +195,7 @@ public struct TimerState: Codable, Sendable {
             return deliverCompletionIfNeeded()
         }
 
-        guard phase == .running else { return nil }
+        guard phase == .running, mode != .openFocus else { return nil }
 
         let updatedRemaining = remaining(at: date)
         remaining = updatedRemaining
@@ -179,16 +205,32 @@ public struct TimerState: Codable, Sendable {
         return deliverCompletionIfNeeded()
     }
 
+    /// Finishes an open-ended focus interval. The resulting session is delivered
+    /// once, including when the timer had been paused before it was finished.
+    public mutating func finishOpenFocus(at date: Date) -> FocusSession? {
+        guard mode == .openFocus else { return nil }
+
+        if phase == .completed {
+            return deliverCompletionIfNeeded()
+        }
+        guard phase == .running || phase == .paused else { return nil }
+
+        openFocusElapsed = elapsed(at: date)
+        segmentStartSeconds = nil
+        complete(at: date)
+        return deliverCompletionIfNeeded()
+    }
+
     private mutating func complete(at date: Date) {
         remaining = 0
         deadline = nil
         phase = .completed
         completionDate = date
-        completionDelivered = mode != .focus
+        completionDelivered = !mode.isFocus
     }
 
     private mutating func deliverCompletionIfNeeded() -> FocusSession? {
-        guard mode == .focus, !completionDelivered else { return nil }
+        guard mode.isFocus, !completionDelivered else { return nil }
 
         completionDelivered = true
         guard let id = sessionID, let startedAt, let completedAt = completionDate else {
@@ -199,11 +241,12 @@ public struct TimerState: Codable, Sendable {
             id: id,
             startedAt: startedAt,
             completedAt: completedAt,
-            duration: duration
+            duration: mode == .openFocus ? openFocusElapsed : duration
         )
     }
 
     private static func normalizedDuration(_ candidate: TimeInterval?, for mode: TimerMode) -> TimeInterval {
+        guard mode != .openFocus else { return 0 }
         guard let candidate, candidate.isFinite, candidate > 0 else {
             return mode.defaultDuration
         }
@@ -226,6 +269,8 @@ public struct TimerState: Codable, Sendable {
         case sessionID
         case completionDate
         case completionDelivered
+        case openFocusElapsed
+        case segmentStartSeconds
     }
 
     /// Restores a persisted state defensively. Malformed durations and incomplete
@@ -250,6 +295,9 @@ public struct TimerState: Codable, Sendable {
         // Older archives did not store delivery state. Treat them as already delivered
         // so restoring an old completed timer cannot create a duplicate session.
         self.completionDelivered = (try? container.decode(Bool.self, forKey: .completionDelivered)) ?? true
+        let elapsed = (try? container.decode(TimeInterval.self, forKey: .openFocusElapsed)) ?? 0
+        self.openFocusElapsed = decodedMode == .openFocus && elapsed >= 0 && elapsed < Double(Int.max) ? elapsed : 0
+        self.segmentStartSeconds = try? container.decode(TimeInterval.self, forKey: .segmentStartSeconds)
         normalizeRestoredState()
     }
 
@@ -264,50 +312,33 @@ public struct TimerState: Codable, Sendable {
         try container.encodeIfPresent(sessionID, forKey: .sessionID)
         try container.encodeIfPresent(completionDate, forKey: .completionDate)
         try container.encode(completionDelivered, forKey: .completionDelivered)
+        if mode == .openFocus {
+            try container.encode(openFocusElapsed, forKey: .openFocusElapsed)
+            try container.encodeIfPresent(segmentStartSeconds, forKey: .segmentStartSeconds)
+        }
     }
 
     private mutating func normalizeRestoredState() {
+        if mode != .openFocus || phase != .running { segmentStartSeconds = nil }
+        if mode == .openFocus || phase != .running { deadline = nil }
+        if !mode.isFocus { sessionID = nil }
+
         switch phase {
         case .ready:
-            remaining = duration
-            startedAt = nil
-            deadline = nil
-            sessionID = nil
-            completionDate = nil
-            completionDelivered = true
+            reset()
 
-        case .running:
-            guard deadline != nil, startedAt != nil else {
+        case .running, .paused:
+            let hasClock = mode == .openFocus ? segmentStartSeconds?.isFinite == true : deadline != nil
+            guard startedAt != nil, !mode.isFocus || sessionID != nil, phase == .paused || hasClock else {
                 reset()
                 return
             }
-            if mode != .focus {
-                sessionID = nil
-            } else if sessionID == nil {
-                reset()
-            }
             completionDate = nil
             completionDelivered = true
-
-        case .paused:
-            deadline = nil
-            completionDate = nil
-            completionDelivered = true
-            guard startedAt != nil else {
-                reset()
-                return
-            }
-            if mode != .focus {
-                sessionID = nil
-            } else if sessionID == nil {
-                reset()
-            }
 
         case .completed:
             remaining = 0
-            deadline = nil
-            if mode != .focus {
-                sessionID = nil
+            if !mode.isFocus {
                 completionDelivered = true
             } else if !completionDelivered,
                       (sessionID == nil || startedAt == nil || completionDate == nil) {

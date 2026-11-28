@@ -101,7 +101,7 @@ final class FocusReminderMonitor {
                 self.resetInactivity()
             }
         configuration = model.$timer.map { timer in
-            timer.mode == .focus && timer.phase == .running ? timer.sessionID : nil
+            timer.mode.isFocus && timer.phase == .running ? timer.sessionID : nil
         }.removeDuplicates()
             .combineLatest(store.$targets.removeDuplicates())
             .sink { [weak self] session, targets in
@@ -155,7 +155,11 @@ final class FocusReminderMonitor {
     }
 
     private func checkInIfIdle(at date: Date) {
-        guard !screenLocked, let model, let deadline = model.timer.deadline, date < deadline else { return }
+        guard !screenLocked,
+              let model,
+              model.timer.mode.isFocus,
+              model.timer.phase == .running,
+              model.timer.deadline.map({ date < $0 }) ?? true else { return }
         let now = inactivity.uptime()
         let due = idleSignal.evaluate(idleSeconds: inactivity.idleSeconds(), at: now,
                                       threshold: TimeInterval(targets.idleMinutes * 60))
@@ -251,8 +255,12 @@ final class FocusReminderMonitor {
             do { try await sleep(duration) } catch { return }
             guard !Task.isCancelled, let self else { return }
             self.snoozeTask = nil
-            // The Mac can wake after both deadlines, before the timer's next tick.
-            guard let deadline = self.model?.timer.deadline, deadline > Date() else { return }
+            // The Mac can wake after a countdown's deadline, before the timer's next
+            // tick. Open-ended focus has no deadline and remains eligible to resume.
+            guard let model = self.model,
+                  model.timer.mode.isFocus,
+                  model.timer.phase == .running,
+                  model.timer.deadline.map({ $0 > Date() }) ?? true else { return }
             self.startObserving()
         }
     }

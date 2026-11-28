@@ -410,7 +410,7 @@ struct HistoryView: View {
                                     Text(session.startedAt.formatted(date: .omitted, time: .shortened)).font(.system(size: 10)).foregroundStyle(palette.secondary)
                                 }
                                 Spacer()
-                                Text("\(Int(session.duration / 60)) min").font(.system(size: 12, design: .rounded))
+                                Text(session.formattedDuration).font(.system(size: 12, design: .rounded))
                             }.padding(.vertical, 10)
                             Divider().opacity(0.4)
                         }

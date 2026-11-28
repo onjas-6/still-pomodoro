@@ -21,9 +21,11 @@ struct StillCoreTestRunner {
         testBreakDoesNotCreateSession(failures: &failures)
         testElapsedPauseCanStillDeliverOneSession(failures: &failures)
         testInvalidAndCorruptStateNormalization(failures: &failures)
+        testOpenFocusCountsUpAndPauses(failures: &failures)
+        testOpenFocusRoundTripAndIdempotentFinish(failures: &failures)
 
         if failures == 0 {
-            print("StillCore checks passed: 10 test groups")
+            print("StillCore checks passed: 12 test groups")
         } else {
             print("StillCore checks failed: \(failures) assertion(s)")
             exit(1)
@@ -34,7 +36,11 @@ struct StillCoreTestRunner {
         check(TimerMode.focus.title == "Focus", "focus title", failures: &failures)
         check(TimerMode.shortBreak.title == "Short Break", "short-break title", failures: &failures)
         check(TimerMode.longBreak.title == "Long Break", "long-break title", failures: &failures)
+        check(TimerMode.openFocus.title == "Open Focus", "open-focus title", failures: &failures)
+        check(TimerMode.focus.isFocus && TimerMode.openFocus.isFocus, "focus modes identify as focus", failures: &failures)
+        check(!TimerMode.shortBreak.isFocus, "break mode does not identify as focus", failures: &failures)
         check(TimerMode.focus.defaultDuration == 30 * 60, "focus default duration", failures: &failures)
+        check(TimerMode.openFocus.defaultDuration == 0, "open-focus default duration", failures: &failures)
         check(TimerMode.shortBreak.defaultDuration == 5 * 60, "short-break default duration", failures: &failures)
         check(TimerMode.longBreak.defaultDuration == 15 * 60, "long-break default duration", failures: &failures)
     }
@@ -185,6 +191,65 @@ struct StillCoreTestRunner {
             check(fallback.mode == .focus, "unknown mode falls back to focus", failures: &failures)
         } catch {
             fail("corrupt-state normalization threw \(error)", failures: &failures)
+        }
+    }
+
+    private static func testOpenFocusCountsUpAndPauses(failures: inout Int) {
+        var timer = TimerState(mode: .openFocus, duration: 999)
+        check(timer.duration == 0 && timer.remaining == 0, "open focus has no configured duration", failures: &failures)
+
+        timer.start(at: origin)
+        let id = timer.sessionID
+        check(timer.deadline == nil, "open focus never has a deadline", failures: &failures)
+        check(approximately(timer.elapsed(at: origin.addingTimeInterval(30)), 30), "open focus counts upward", failures: &failures)
+        check(timer.tick(at: origin.addingTimeInterval(1_000)) == nil, "open focus never auto-completes", failures: &failures)
+
+        timer.pause(at: origin.addingTimeInterval(30))
+        check(timer.phase == .paused, "open focus pauses", failures: &failures)
+        check(approximately(timer.elapsed(at: origin.addingTimeInterval(1_000)), 30), "open focus excludes paused time", failures: &failures)
+        timer.start(at: origin.addingTimeInterval(1_000))
+        check(approximately(timer.elapsed(at: origin.addingTimeInterval(1_020)), 50), "open focus resumes counting upward", failures: &failures)
+
+        timer.pause(at: origin.addingTimeInterval(1_040))
+        let session = timer.finishOpenFocus(at: origin.addingTimeInterval(2_000))
+        check(timer.phase == .completed && timer.deadline == nil, "manual open-focus finish completes without deadline", failures: &failures)
+        check(session?.id == id, "manual finish keeps focus identity", failures: &failures)
+        check(session?.startedAt == origin && session?.completedAt == origin.addingTimeInterval(2_000), "manual finish preserves actual bounds", failures: &failures)
+        check(approximately(session?.duration ?? -1, 70), "manual finish records active elapsed time", failures: &failures)
+        check(approximately(timer.elapsed(at: origin.addingTimeInterval(3_000)), 70), "completed open focus retains final elapsed time", failures: &failures)
+        check(timer.finishOpenFocus(at: origin.addingTimeInterval(3_000)) == nil, "manual finish delivers only once", failures: &failures)
+
+        timer.reset()
+        check(timer.phase == .ready && timer.duration == 0 && timer.remaining == 0, "open-focus reset restores an empty ready timer", failures: &failures)
+
+        timer.configure(mode: .focus, duration: 60)
+        timer.configure(mode: .openFocus, duration: 60)
+        check(timer.duration == 0 && timer.remaining == 0, "open-focus configure normalizes duration to zero", failures: &failures)
+    }
+
+    private static func testOpenFocusRoundTripAndIdempotentFinish(failures: inout Int) {
+        var timer = TimerState(mode: .openFocus)
+        timer.start(at: origin.addingTimeInterval(0.25))
+        timer.pause(at: origin.addingTimeInterval(25.75))
+        timer.start(at: origin.addingTimeInterval(100.125))
+
+        do {
+            let encoder = JSONEncoder()
+            // Match the app archive's whole-second date strategy. The open segment
+            // anchor is intentionally encoded separately with full precision.
+            encoder.dateEncodingStrategy = .iso8601
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            var restored = try decoder.decode(TimerState.self, from: encoder.encode(timer))
+            check(restored.deadline == nil, "restored open focus has no deadline", failures: &failures)
+            check(approximately(restored.elapsed(at: origin.addingTimeInterval(120.875)), 46.25), "restored open focus retains active elapsed time", failures: &failures)
+            let session = restored.finishOpenFocus(at: origin.addingTimeInterval(120.875))
+            check(approximately(session?.duration ?? -1, 46.25), "restored open focus finishes with exact elapsed time", failures: &failures)
+
+            var completed = try decoder.decode(TimerState.self, from: encoder.encode(restored))
+            check(completed.finishOpenFocus(at: origin.addingTimeInterval(121)) == nil, "restored delivered open focus cannot duplicate a session", failures: &failures)
+        } catch {
+            fail("open-focus round-trip threw \(error)", failures: &failures)
         }
     }
 

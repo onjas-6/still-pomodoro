@@ -4,6 +4,14 @@
 import Foundation
 import Darwin
 
+public extension FocusSession {
+    var formattedDuration: String {
+        Duration.seconds(duration.rounded(.down)).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)
+        )
+    }
+}
+
 @_silgen_name("flock")
 private func systemFlock(_ descriptor: Int32, _ operation: Int32) -> Int32
 
@@ -209,12 +217,11 @@ public enum MarkdownJournal {
     }
 
     private static func row(for session: FocusSession) throws -> String {
-        let display = sessionDisplay(session)
         let metadata = try JSONEncoder().encode(session).base64EncodedString()
-        return "- **\(display.timeRange)** · Focus · **\(display.duration)** <!-- still-session:\(metadata) -->"
+        return "- **\(timeRange(for: session))** · Focus · **\(session.formattedDuration)** <!-- still-session:\(metadata) -->"
     }
 
-    private static func sessionDisplay(_ session: FocusSession) -> (timeRange: String, duration: String) {
+    private static func timeRange(for session: FocusSession) -> String {
         let calendar = Calendar.current
         let zone = TimeZone.current
         let zoneLabel = zone.abbreviation(for: session.startedAt) ?? zone.identifier
@@ -228,25 +235,12 @@ public enum MarkdownJournal {
             dateFormatter.dateFormat = "HH:mm"
             let start = dateFormatter.string(from: session.startedAt)
             let end = dateFormatter.string(from: session.completedAt)
-            return ("\(day) \(start)–\(end) \(zoneLabel)", durationDescription(session.duration))
+            return "\(day) \(start)–\(end) \(zoneLabel)"
         }
 
         dateFormatter.dateFormat = "yyyy-MM-dd HH:mm zzz"
         let start = dateFormatter.string(from: session.startedAt)
         let end = dateFormatter.string(from: session.completedAt)
-        return ("\(start)–\(end)", durationDescription(session.duration))
-    }
-
-    private static func durationDescription(_ duration: TimeInterval) -> String {
-        let minutes = max(1, Int((duration / 60).rounded()))
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        if hours == 0 {
-            return "\(minutes) min"
-        }
-        if remainingMinutes == 0 {
-            return "\(hours) hr"
-        }
-        return "\(hours) hr \(remainingMinutes) min"
+        return "\(start)–\(end)"
     }
 }

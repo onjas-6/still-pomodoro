@@ -91,6 +91,20 @@ enum FocusReminderSelfTest {
         model.primaryAction()
         check(!visible(completion) && !visible(nudge), "Break clears completion and suppresses reminders")
         model.reset()
+
+        frontmost = game
+        model.startOpenFocus()
+        check(model.timer.deadline == nil && visible(nudge),
+              "Open focus raises app reminders without a deadline")
+        monitor.snooze(for: .seconds(60))
+        await wait { clock.duration == .seconds(60) }
+        check(!visible(nudge), "Open focus snooze hides the reminder")
+        clock.finish()
+        await wait { visible(nudge) }
+        check(visible(nudge), "Open focus snooze rechecks reminders without a deadline")
+        model.finishOpenFocus()
+        check(!visible(nudge), "Finishing open focus clears reminders")
+
         store.update { $0.enabled = false }
 
         failures += await inactivityChecks(directory: directory.appendingPathComponent("inactivity"))
@@ -208,6 +222,17 @@ enum FocusReminderSelfTest {
         clock.finish()
         await Task.yield()
         check(!visible() && chimes == 3, "Cancelling focus prevents a snoozed inactivity reminder")
+
+        uptimeStart = 3_000
+        uptime = uptimeStart
+        idle = 9_000
+        desktopAvailable = true
+        model.startOpenFocus()
+        let openStart = model.now
+        tick(openStart, 60, 9_060)
+        check(visible() && chimes == 4, "Open focus supports inactivity reminders without a deadline")
+        model.finishOpenFocus()
+        check(!visible(), "Finishing open focus clears inactivity reminders")
         return failures
     }
 

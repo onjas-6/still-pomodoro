@@ -7,11 +7,14 @@
 ## Out of your way
 
 A native SwiftUI + AppKit companion that sits lightly above your desktop.
-**128 × 52 points** by default. Just the countdown: clear minutes and smaller,
+**128 × 52 points** by default, with clear minutes and smaller,
 softer seconds on a translucent surface. No accounts, analytics, or network requests.
 
 - **Click to expand.** Choose 30, 45, or 60 minutes and the controls disappear again.
   Use the pencil to edit all three shortcuts in Preferences.
+- **Open focus.** Choose **∞ Open focus** to count up from zero with your usual
+  Focus shortcuts and reminders. Pause and continue whenever you like. Choose
+  **Finish** to save your active time to history and your Markdown journal.
 - **A little sense of time.** A fine sage progress line fills as the session elapses; it dims when paused.
 - **Gentle motion.** The panel opens around the countdown, with a soft control reveal.
   Rapid reversals stay smooth, and macOS Reduce Motion is respected.
@@ -34,8 +37,8 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   Opening Still or showing the timer leaves your current Focus alone. Finishing or
   resetting the session, switching to a break, or quitting Still runs the ending shortcut.
   If Still is force-quit during a session, a background helper runs the ending shortcut.
-  The start shortcut receives the timer's ISO 8601 deadline in a text file. Pausing
-  runs it without a deadline so Focus can stay on until you resume or end the session.
+  Timed focus sends its ISO 8601 deadline to the start shortcut in a text file.
+  Open focus and paused timers run the shortcut without a deadline.
   Both shortcuts are optional and stored on this Mac. In the ending shortcut, check the
   current Focus before turning it off so a different mode you selected stays active.
 - **Choose your sounds.** In **Preferences → Alerts**, choose and preview separate sounds
@@ -62,7 +65,7 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   Still quits, or the battery drops below 10% while unplugged.
 - **A little perspective.** An expanded-only thought, with a quiet button for the next one.
   Edit your own local collection; thoughts stay still until you choose another.
-- **Reliable timing.** Pause/resume, sleep/wake, and relaunch use absolute deadlines.
+- **Reliable timing.** Both timer modes preserve the clock across sleep and relaunch.
   Breaks and unfinished intervals never count as focus sessions.
 
 ## Build and run
@@ -85,7 +88,7 @@ your own identity. `STILL_BUILD_PATH` optionally places build artifacts elsewher
 
 ## Use
 
-1. Click the small countdown, then **30 min**, **45 min**, or **60 min** to start.
+1. Click the small timer, then choose a minute preset or **Open focus** to start.
 2. Click it again to pause, continue, reset, start a break, or open preferences.
 3. In Preferences, choose **System / Light / Dark**, timer size, and background opacity.
    **Theme color** changes the surface, digits, controls, and progress together;

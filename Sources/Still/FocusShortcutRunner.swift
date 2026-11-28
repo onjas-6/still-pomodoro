@@ -101,12 +101,12 @@ struct FocusShortcutLifecycle {
     }
 
     mutating func timerChanged(from previous: TimerState, to current: TimerState) {
-        guard current.mode == .focus, current.phase == .running || current.phase == .paused else {
+        guard current.mode.isFocus, current.phase == .running || current.phase == .paused else {
             endSession()
             return
         }
         if current.phase == .running {
-            if previous.mode != .focus || previous.phase != .running || previous.sessionID != current.sessionID {
+            if !previous.mode.isFocus || previous.phase != .running || previous.sessionID != current.sessionID {
                 sessionOwnsFocus = true
                 runStart(current.deadline)
             } else if sessionOwnsFocus && previous.deadline != current.deadline {

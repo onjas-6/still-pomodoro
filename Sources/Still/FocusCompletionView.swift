@@ -27,7 +27,8 @@ struct FocusCompletionView: View {
             }
             .foregroundStyle(primary)
 
-            Text("\(Int(model.timer.duration / 60)) minutes completed")
+            let duration = Duration.seconds(model.timer.elapsed(at: model.now).rounded(.down))
+            Text("\(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) completed")
                 .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(secondary)
 

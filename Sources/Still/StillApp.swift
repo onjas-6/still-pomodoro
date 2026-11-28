@@ -431,12 +431,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func menuWillOpen(_ menu: NSMenu) {
         menu.removeAllItems()
-        menu.addItem(NSMenuItem(title: "Still · \(model.minutes):\(model.seconds)", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Still · \(model.clockLeading):\(model.seconds)", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
         addItem("Show timer", action: #selector(showTimer), key: "")
         addItem("Timer controls", action: #selector(showControls), key: "")
         addItem(model.primaryTitle, action: #selector(toggleTimer), key: "")
-        addItem("Reset timer", action: #selector(resetTimer), key: "")
+        if model.timer.mode == .openFocus && model.isInProgress {
+            addItem("Finish open focus", action: #selector(finishOpenFocus), key: "")
+            addItem("Discard open focus", action: #selector(resetTimer), key: "")
+        } else {
+            if !model.isInProgress && !(model.timer.mode == .openFocus && model.timer.phase == .ready) {
+                addItem("Start open focus", action: #selector(startOpenFocus), key: "")
+            }
+            addItem("Reset timer", action: #selector(resetTimer), key: "")
+        }
         menu.addItem(.separator())
         menu.addItem(stayAwakeMenuItem())
         menu.addItem(.separator())
@@ -501,6 +509,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func showControls() { showTimer(); setExpanded(true) }
     @objc private func hideTimer() { setExpanded(false); panel.orderOut(nil) }
     @objc private func toggleTimer() { model.primaryAction() }
+    @objc private func startOpenFocus() { model.startOpenFocus() }
+    @objc private func finishOpenFocus() { model.finishOpenFocus() }
     @objc private func resetTimer() { model.reset() }
     @objc private func openJournal() { model.openJournal() }
     @objc private func quit() { NSApp.terminate(nil) }

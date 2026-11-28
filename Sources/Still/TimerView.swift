@@ -26,7 +26,7 @@ struct TimerView: View {
     @StoredViewState private var hovering = false
     private var palette: Palette { .resolved(theme: model.preferences.theme, scheme: colorScheme, colorTheme: model.preferences.colorTheme) }
     private var expansion: CGFloat { panelState.expansion }
-    private var hasProgress: Bool { model.timer.phase != .ready }
+    private var hasProgress: Bool { model.timer.phase != .ready && model.timer.mode != .openFocus }
     private func blend(_ compact: CGFloat, _ expanded: CGFloat) -> CGFloat { compact + (expanded - compact) * expansion }
 
     var body: some View {
@@ -38,6 +38,7 @@ struct TimerView: View {
             let reveal = max(0, min(1, (expansion - 0.40) / 0.60))
             ZStack(alignment: .topLeading) {
                 digits(size: blend(34 * scale, 36))
+                    .frame(width: max(1, size.width - 16 * scale))
                     .opacity(model.timer.phase == .paused ? 0.65 : 1)
                     .position(x: size.width / 2, y: blend(size.height / 2 - (hasProgress ? 3 : 0), 35))
 
@@ -59,7 +60,7 @@ struct TimerView: View {
                 .accessibilityHidden(!panelState.expanded)
 
                 if !panelState.expanded && expansion == 0 {
-                    CompactInteraction(action: toggleExpanded, time: "\(model.remaining / 60) minutes, \(model.remaining % 60) seconds remaining")
+                    CompactInteraction(action: toggleExpanded, time: model.clockAccessibilityValue)
                         .frame(width: size.width, height: size.height)
                         .help("Click for controls · drag to move")
                 }
@@ -97,15 +98,14 @@ struct TimerView: View {
     }
 
     private func digits(size: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 1.5) {
-            Text(model.minutes).font(.system(size: size, weight: .medium, design: .rounded)).tracking(-1.4)
-            Text(":" + model.seconds).font(.system(size: size * 0.42, weight: .regular, design: .rounded))
-                .foregroundStyle(palette.ink.opacity(0.43))
-        }
-        .monospacedDigit().fixedSize()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Time remaining")
-        .accessibilityValue("\(model.remaining / 60) minutes and \(model.remaining % 60) seconds")
+        let leading = Text(model.clockLeading).font(.system(size: size, weight: .medium, design: .rounded)).tracking(-1.4)
+        let seconds = Text(":" + model.seconds).font(.system(size: size * 0.42, weight: .regular, design: .rounded))
+            .foregroundStyle(palette.ink.opacity(0.43))
+        return Text("\(leading)\(seconds)")
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.timer.mode == .openFocus ? "Elapsed time" : "Time remaining")
+            .accessibilityValue(model.clockAccessibilityValue)
     }
 
     private var controls: some View {
@@ -113,25 +113,14 @@ struct TimerView: View {
             if model.isInProgress {
                 HStack(spacing: 5) {
                     Circle().fill(palette.progress).frame(width: 3.5, height: 3.5)
-                    Text(model.timer.mode == .focus ? "FOCUS" : "REST")
+                    Text(model.timer.mode.isFocus ? model.timer.mode.title.uppercased() : "REST")
                     Text("·")
-                    Text(model.timer.phase == .paused ? "PAUSED" : "\(Int(model.timer.duration / 60)) MIN")
+                    if model.timer.phase == .paused { Text("PAUSED") }
+                    else if model.timer.mode == .openFocus { Text("ELAPSED") }
+                    else { Text("\(Int(model.timer.duration / 60)) MIN") }
                 }
                 .font(.system(size: 8.5, weight: .medium)).tracking(1.2).foregroundStyle(palette.secondary)
-                HStack(spacing: 8) {
-                    Button {
-                        model.primaryAction()
-                        if model.timer.phase == .running { collapse() }
-                    } label: {
-                        Label(model.timer.phase == .running ? "Pause" : "Continue", systemImage: model.timer.phase == .running ? "pause.fill" : "play.fill")
-                            .font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 34)
-                            .foregroundStyle(palette.background).background(palette.ink, in: Capsule())
-                    }.buttonStyle(QuietButtonStyle())
-                    Button { model.reset() } label: {
-                        Image(systemName: "arrow.counterclockwise").font(.system(size: 11)).frame(width: 34, height: 34)
-                            .background(palette.ink.opacity(0.055), in: Circle())
-                    }.buttonStyle(QuietButtonStyle()).help("Reset without counting a session").accessibilityLabel("Reset timer")
-                }
+                activeControls
             } else {
                 Text(model.timer.phase == .completed ? "A MOMENT, WELL SPENT" : "MAKE ROOM FOR FOCUS")
                     .font(.system(size: 8.5, weight: .medium)).tracking(1.25).foregroundStyle(palette.secondary)
@@ -143,10 +132,11 @@ struct TimerView: View {
                         .buttonStyle(QuietButtonStyle()).foregroundStyle(palette.secondary)
                         .help("Edit focus presets").accessibilityLabel("Edit focus presets")
                     }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     ForEach(model.preferences.focusPresets.indices, id: \.self) { index in
                         focusPreset(model.preferences.focusPresets[index], primary: index == 0)
                     }
+                    openFocusButton
                 }
             }
             HStack(spacing: 12) {
@@ -172,6 +162,36 @@ struct TimerView: View {
             }.foregroundStyle(palette.secondary).frame(height: 20).padding(.top, 2)
         }
     }
+    private var activeControls: some View {
+        let isOpen = model.timer.mode == .openFocus
+        return HStack(spacing: 8) {
+            Button {
+                model.primaryAction()
+                if model.timer.phase == .running { collapse() }
+            } label: {
+                Label(model.primaryTitle, systemImage: model.timer.phase == .running ? "pause.fill" : "play.fill")
+                    .font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 34)
+                    .foregroundStyle(palette.background).background(palette.ink, in: Capsule())
+            }.buttonStyle(QuietButtonStyle())
+            if isOpen {
+                Button {
+                    model.finishOpenFocus()
+                    collapse()
+                } label: {
+                    Label("Finish", systemImage: "checkmark")
+                        .font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 34)
+                        .background(palette.ink.opacity(0.055), in: Capsule())
+                }
+                .buttonStyle(QuietButtonStyle()).help("Save this focus session")
+            }
+            Button { model.reset() } label: {
+                Image(systemName: isOpen ? "trash" : "arrow.counterclockwise").font(.system(size: 11)).frame(width: 34, height: 34)
+                    .background(palette.ink.opacity(0.055), in: Circle())
+            }.buttonStyle(QuietButtonStyle())
+            .help(isOpen ? "Discard this session without saving" : "Reset without counting a session")
+            .accessibilityLabel(isOpen ? "Discard open focus" : "Reset timer")
+        }
+    }
     private func focusPreset(_ minutes: Int, primary: Bool) -> some View {
         Button {
             model.startFocus(minutes: minutes)
@@ -185,6 +205,24 @@ struct TimerView: View {
             .foregroundStyle(primary ? palette.background : palette.ink)
             .background(primary ? palette.ink : palette.ink.opacity(0.055), in: Capsule())
         }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Start \(minutes) minute focus")
+    }
+    private var openFocusButton: some View {
+        Button {
+            model.startOpenFocus()
+            collapse()
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: "infinity").font(.system(size: 12, weight: .medium))
+                Text("Open focus").font(.system(size: 9.5, weight: .medium))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .background(palette.ink.opacity(0.055), in: Capsule())
+        }
+        .buttonStyle(QuietButtonStyle())
+        .accessibilityLabel("Open focus")
+        .help("Count up with your Focus settings until you finish")
     }
     private func startBreak(_ mode: TimerMode) { model.startBreak(mode); collapse() }
 }
