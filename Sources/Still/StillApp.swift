@@ -4,11 +4,27 @@ import Combine
 import StillCore
 import SwiftUI
 
+enum WindowDiagnostic: String {
+    case windows = "--window-self-test"
+    case render = "--render-self-test"
+    case preview = "--preview"
+}
+
 @main
 struct StillApp {
     static func main() {
-        if CommandLine.arguments.dropFirst().first == "--focus-shortcut-worker" { FocusShortcutWorker.run(); return }
-        if CommandLine.arguments.contains("--self-test") { exit(AppModelSelfTest.run()) }
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == "--focus-shortcut-worker" { FocusShortcutWorker.run(); return }
+        let diagnostic = arguments.lazy.compactMap(WindowDiagnostic.init(rawValue:)).first
+        let showWindows = arguments.contains("--show-test-windows")
+        if diagnostic != nil || showWindows {
+            // Decide before initializing AppKit, creating a model or touching the current timer.
+            guard diagnostic != nil, showWindows, arguments.count == 2 else {
+                fputs("Visible diagnostics require one of --window-self-test, --render-self-test or --preview together with --show-test-windows. Use scripts/test-local.sh for quiet checks.\n", stderr)
+                exit(EX_USAGE)
+            }
+        }
+        if arguments.contains("--self-test") { exit(AppModelSelfTest.run()) }
         if let index = CommandLine.arguments.firstIndex(of: "--journal"), CommandLine.arguments.count > index + 1 {
             let model = AppModel(syncJournalOnLaunch: false)
             guard model.setJournalPath(CommandLine.arguments[index + 1]) else {
@@ -19,7 +35,7 @@ struct StillApp {
             exit(0)
         }
         let app = NSApplication.shared
-        let delegate = AppDelegate()
+        let delegate = AppDelegate(diagnostic: diagnostic)
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
@@ -49,7 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var timerObservation: AnyCancellable?
     private var stayAwakeObservation: AnyCancellable?
     private var menu: NSMenu!
-    private var preview = false
+    private let diagnostic: WindowDiagnostic?
+    private var preview: Bool { diagnostic != nil }
     private var compactFrame = NSRect.zero
     private var changingFrame = false
     private let panelAnimator = PanelAnimator()
@@ -59,7 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var pendingWindowPreferences: DispatchWorkItem?
     private var pendingFrameSave: DispatchWorkItem?
     private var pendingTerminationTimeout: DispatchWorkItem?
-    private var windowSelfTest = false
     private var observedTimer: TimerState?
     private var terminationPending = false
     private var compactSize: NSSize {
@@ -68,10 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     private let expandedSize = NSSize(width: 256, height: 300)
 
+    init(diagnostic: WindowDiagnostic?) {
+        self.diagnostic = diagnostic
+        super.init()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        windowSelfTest = CommandLine.arguments.contains("--window-self-test")
-        let renderSelfTest = CommandLine.arguments.contains("--render-self-test")
-        preview = windowSelfTest || renderSelfTest || CommandLine.arguments.contains("--preview")
+        let windowSelfTest = diagnostic == .windows
+        let renderSelfTest = diagnostic == .render
         let diagnosticDirectory = renderSelfTest
             ? FileManager.default.temporaryDirectory.appendingPathComponent("Still-RenderSelfTest-\(UUID().uuidString)") : nil
         model = AppModel(dataDirectory: diagnosticDirectory, preview: preview)

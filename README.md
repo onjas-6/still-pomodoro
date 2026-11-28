@@ -179,24 +179,26 @@ collection and its sources belong outside the source checkout.
 
 ## Development
 
+Run the local suite while using your Mac.
+
 ```sh
-./scripts/test.sh                              # timer core, including CLT-only Macs
-./scripts/test-journal.sh                      # Markdown preservation and round-trip checks
-./scripts/test-inspiration.sh                  # local phrase format and validation
-./scripts/test-focus-shortcuts.sh               # Focus cleanup on worker disconnect
-swift test                                    # XCTest, with full Xcode
-./scripts/build.sh
-/Applications/Still.app/Contents/MacOS/Still --self-test  # isolated persistence checks
+./scripts/test-local.sh
 ```
+
+It checks the timer core, journal, inspiration and Focus shortcut worker, builds a
+Release bundle in `build/Still.app`, then runs its model tests with temporary data.
+It leaves your installed app and current focus session in place. GitHub Actions
+also runs XCTest, exercises the real timer and reminder windows, and measures the
+visible app on a hosted Mac. With full Xcode, you can also run `swift test` locally.
 
 - `Sources/StillCore` — timer state machine, sessions, Markdown journal.
 - `Sources/Still` — compact panel, controls, preferences, notifications, recovery cache.
 - `scripts/generate-assets.swift` — reproducible original icon and alert sounds.
 
-Tests use temporary data. On a logged-in Mac, also run
-`/Applications/Still.app/Contents/MacOS/Still --window-self-test` to check repeated resizing
-and expanding/collapsing against a real native window. This opens an isolated preview
-and does not change your timer, journal, or saved window position.
+For an intentional visual check on a dedicated test desktop, pass
+`--window-self-test --show-test-windows` to the built executable. The render benchmark
+and interactive `--preview` require the same explicit opt-in. These checks can bring
+windows to the foreground on that desktop.
 
 Run `swift scripts/generate-assets.swift --alert-sounds` to regenerate the four instrument sounds.
 Run it without arguments to regenerate all assets.
@@ -205,11 +207,12 @@ Run it without arguments to regenerate all assets.
 
 Every feature needs a resource check before it ships. The macOS CI job runs the Release
 benchmark on every push and pull request and uploads the per-scenario report as
-`Still-resource-report`. The same benchmark runs on a Mac with a graphical login.
+`Still-resource-report`. Use the hosted runner for graphical measurements while working locally.
 
-1. **Capture a baseline.** Before changing the feature, build the starting revision and
-   run the commands below. Keep the report with the commit ID, Mac model, macOS version
-   and power source. Use the same machine, settings and sample scenario for the candidate.
+1. **Capture a baseline.** Record the starting commit before changing the feature.
+   Use the paired workflow below to measure both revisions on one hosted Mac or run
+   both on a dedicated test desktop. Keep the reports with the commit IDs, Mac model,
+   macOS version and power source when available. Use the same settings and sample scenario.
    Run one benchmark at a time. For a new feature, compare with its closest existing
    workflow and compare idle before activation with idle after teardown.
 2. **Exercise the feature.** Include its normal entry point, active use, and pause,
@@ -228,12 +231,17 @@ benchmark on every push and pull request and uploads the per-scenario report as
    in the PR or completion note. Document the feature requirement and measured cost
    of any intentional increase. Budget changes require their own measurement and rationale.
 
-Run this on each revision, changing the report filename for the second run.
+For a same-machine comparison, open the **macOS** workflow in GitHub Actions, select
+**Run workflow**, choose the candidate branch and enter the starting commit in
+`baseline`. The workflow measures both builds in the same job and includes
+`resource-report.tsv` and `resource-baseline.tsv` in the artifact.
+For a manual run on a dedicated test desktop, use the following on each revision
+with a distinct report filename.
 
 ```bash
 STILL_INSTALL_PATH=build/Still.app ./scripts/build.sh release
 set -o pipefail
-./build/Still.app/Contents/MacOS/Still --render-self-test | tee build/resources-before.tsv
+./build/Still.app/Contents/MacOS/Still --render-self-test --show-test-windows | tee build/resources-before.tsv
 ```
 
 The diagnostic records first display and first expansion separately, then samples the

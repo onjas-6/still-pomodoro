@@ -62,19 +62,27 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     private var journalPathWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
     let dataURL: URL
     let isPreview: Bool
-    private let managesSystemNotifications: Bool
+    /// Only the production model may touch user-visible system services.
+    /// Models backed by an explicit directory are intentionally isolated.
+    private let allowsSystemIntegration: Bool
     let inspiration: InspirationStore
     let stayAwake: StayAwake
 
     init(dataDirectory: URL? = nil, preview: Bool = false, syncJournalOnLaunch: Bool = true,
-         playTone: @escaping (AlertTone) -> Void = AlertTonePlayer().play) {
-        self.playTone = playTone
+         playTone: ((AlertTone) -> Void)? = nil) {
         isPreview = preview
-        managesSystemNotifications = !preview && dataDirectory == nil
+        allowsSystemIntegration = !preview && dataDirectory == nil
+        if let playTone {
+            self.playTone = playTone
+        } else if allowsSystemIntegration {
+            self.playTone = AlertTonePlayer().play
+        } else {
+            self.playTone = { _ in }
+        }
         dataURL = (dataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Still", isDirectory: true)).appendingPathComponent("state.json")
         inspiration = InspirationStore(directory: dataURL.deletingLastPathComponent(), preview: preview)
-        stayAwake = StayAwake(directory: dataURL.deletingLastPathComponent(), enabled: !preview && dataDirectory == nil)
+        stayAwake = StayAwake(directory: dataURL.deletingLastPathComponent(), enabled: allowsSystemIntegration)
         super.init()
         if !preview { load() }
         let hadStoredJournalPath = !preferences.journalPath.isEmpty
@@ -82,7 +90,11 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             let directory = dataDirectory != nil ? dataURL.deletingLastPathComponent() : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             preferences.journalPath = directory.appendingPathComponent("Still-sessions.md").path
         }
-        UNUserNotificationCenter.current().delegate = self
+        // Temporary/preview models are used by headless checks and must not
+        // participate in the process-wide notification service at all.
+        if allowsSystemIntegration {
+            UNUserNotificationCenter.current().delegate = self
+        }
         // Reconcile a deadline that elapsed while Still was closed, without replaying an old chime.
         let restoringRunningTimer = timer.phase == .running
         if let session = timer.tick(at: now) { add(session) }
@@ -101,7 +113,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             NotificationCenter.default.publisher(for: .NSSystemClockDidChange),
             NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)
         ).receive(on: RunLoop.main).sink { [weak self] _ in self?.clockChanged() }
-        if managesSystemNotifications {
+        if allowsSystemIntegration {
             // Older releases used one-off timer IDs. Remove only those legacy requests;
             // the new daily rest reminder has its own stable identifier.
             let center = UNUserNotificationCenter.current()
@@ -114,7 +126,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             // The existence check and any Markdown I/O run on the journal worker. A
             // newly generated default path with no sessions is intentionally untouched.
             if syncJournalOnLaunch && (!sessions.isEmpty || hadStoredJournalPath) { synchronizeJournal() }
-            if managesSystemNotifications {
+            if allowsSystemIntegration {
                 Task { await refreshNotificationStatus() }
                 if timer.phase == .running { syncNotification(requestPermission: false) }
                 syncRestNotification()
@@ -543,6 +555,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     }
 
     func openJournal() {
+        guard allowsSystemIntegration else { return }
         guard !preferences.journalPath.isEmpty else { return }
         let path = preferences.journalPath
         Task { @MainActor [weak self] in
@@ -551,9 +564,11 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
     }
     func showJournalInFinder() {
+        guard allowsSystemIntegration else { return }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: preferences.journalPath)])
     }
     func enableNotifications() {
+        guard allowsSystemIntegration else { return }
         Task {
             do { _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
             catch { notificationStatus = "Unavailable: \(error.localizedDescription)" }
@@ -563,6 +578,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
     }
     func openNotificationSettings() {
+        guard allowsSystemIntegration else { return }
         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(url) }
     }
     private func refreshNotificationStatus() async {
@@ -579,7 +595,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         }
     }
     private func syncNotification(requestPermission: Bool) {
-        guard managesSystemNotifications else { return }
+        guard allowsSystemIntegration else { return }
         systemChimeScheduled = false
         notificationGeneration += 1
         let generation = notificationGeneration
@@ -615,7 +631,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     /// duplicating the direct chime. On a normal quit, replace it with an audible
     /// fallback and wait only briefly for the notification service to accept it.
     func prepareNotificationForTermination() {
-        guard managesSystemNotifications,
+        guard allowsSystemIntegration,
               preferences.notificationsEnabled,
               preferences.soundEnabled,
               timer.phase == .running,
@@ -638,7 +654,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         _ = accepted.wait(timeout: .now() + 0.35)
     }
     func syncRestNotification() {
-        guard managesSystemNotifications else { return }
+        guard allowsSystemIntegration else { return }
         restNotificationGeneration += 1
         let generation = restNotificationGeneration
         let center = UNUserNotificationCenter.current()
