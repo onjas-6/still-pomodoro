@@ -23,6 +23,7 @@ enum AppModelSelfTest {
             testCompletedFocusPersistsOnce(in: root.appendingPathComponent("completed", isDirectory: true), recorder: &recorder)
             testFocusWebsites(in: root.appendingPathComponent("focus-websites"), recorder: &recorder)
             testFocusCompletionAlert(in: root.appendingPathComponent("completion-alert", isDirectory: true), recorder: &recorder)
+            testFocusInterruptions(in: root.appendingPathComponent("focus-interruptions", isDirectory: true), recorder: &recorder)
             try testAlertTones(in: root.appendingPathComponent("alert-tones"), recorder: &recorder)
             testFocusShortcuts(recorder: &recorder)
             testCustomDurationsAndSettings(in: root.appendingPathComponent("settings", isDirectory: true), recorder: &recorder)
@@ -503,6 +504,142 @@ enum AppModelSelfTest {
         model.advance(to: breakDeadline.addingTimeInterval(0.25))
         recorder.check(!model.focusCompletionAlertActive,
                        "completion alert: break completion does not present the focus alert")
+    }
+
+    private static func testFocusInterruptions(in directory: URL, recorder: inout Recorder) {
+        let workspace = NotificationCenter()
+        var disconnectCallbacks: [@MainActor () -> Void] = []
+        var disconnectObservations = 0
+        var disconnectCancellations = 0
+        let model = AppModel(dataDirectory: directory.appendingPathComponent("lifecycle", isDirectory: true),
+                             syncJournalOnLaunch: false)
+        prepareForTimerUse(model, focusMinutes: 1)
+        let monitor = FocusInterruptionMonitor(model: model, workspace: workspace) { callback in
+            disconnectObservations += 1
+            disconnectCallbacks.append(callback)
+            return AnyCancellable { disconnectCancellations += 1 }
+        }
+        withExtendedLifetime(monitor) {
+            recorder.check(disconnectObservations == 0 && disconnectCancellations == 0,
+                           "focus interruption: idle timers do not observe disconnects")
+            model.startBreak(.shortBreak)
+            workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+            recorder.check(disconnectObservations == 0 && model.timer.phase == .running && model.sessions.isEmpty,
+                           "focus interruption: breaks are not observed or stopped")
+            model.reset()
+            model.startFocus(minutes: 1)
+            guard let firstID = model.timer.sessionID, disconnectCallbacks.count == 1 else {
+                recorder.fail("focus interruption: starting focus did not install a disconnect observer")
+                return
+            }
+            model.reset()
+            recorder.check(disconnectCancellations == 1 && model.timer.phase == .ready,
+                           "focus interruption: leaving focus releases the disconnect observer")
+            model.startFocus(minutes: 1)
+            guard let replacementID = model.timer.sessionID, replacementID != firstID,
+                  disconnectCallbacks.count == 2 else {
+                recorder.fail("focus interruption: replacement focus did not install a fresh observer")
+                return
+            }
+            disconnectCallbacks[0]()
+            recorder.check(model.timer.phase == .running && model.timer.sessionID == replacementID && model.sessions.isEmpty,
+                           "focus interruption: a cancelled callback cannot stop replacement focus")
+            disconnectCallbacks[1]()
+            let stoppedCount = model.sessions.count
+            recorder.check(model.timer.phase == .ready && model.lastFocusInterruption == .offline,
+                           "focus interruption: disconnect stops the current session")
+            workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+            recorder.check(model.timer.phase == .ready && model.sessions.count == stoppedCount,
+                           "focus interruption: wake cannot revive or rearchive a stopped focus")
+            model.startFocus(minutes: 1)
+            recorder.check(model.lastFocusInterruption == nil && disconnectCancellations == 2,
+                           "focus interruption: replacement clears status and releases its observer")
+            model.reset()
+        }
+
+        var interruptionPreferences = Preferences()
+        interruptionPreferences.soundEnabled = true
+        interruptionPreferences.notificationsEnabled = false
+        // Seed running sessions so sleep and offline callbacks can be exercised without
+        // waiting or manipulating the actual Mac's network or sleep state.
+        for (label, mode, reason, sleeps) in [("sleep", TimerMode.focus, FocusInterruption.sleep, true),
+                                              ("offline", .openFocus, .offline, false)] {
+            var timer = TimerState(mode: mode, duration: mode == .focus ? 60 : nil)
+            timer.start(at: Date().addingTimeInterval(-5))
+            let stateDirectory = directory.appendingPathComponent("automatic-\(label)", isDirectory: true)
+            do {
+                try write(archive: LocalArchive(timer: timer, preferences: interruptionPreferences), to: archiveURL(in: stateDirectory))
+                var played = [AlertTone]()
+                let automatic = AppModel(dataDirectory: stateDirectory, syncJournalOnLaunch: false, playTone: { played.append($0) })
+                let privateWorkspace = NotificationCenter()
+                var callbacks: [@MainActor () -> Void] = []
+                let automaticMonitor = FocusInterruptionMonitor(model: automatic, workspace: privateWorkspace) { callback in
+                    callbacks.append(callback)
+                    return AnyCancellable {}
+                }
+                withExtendedLifetime(automaticMonitor) {
+                    if sleeps { privateWorkspace.post(name: NSWorkspace.willSleepNotification, object: nil) }
+                    else { callbacks.first?() }
+                }
+                recorder.check(callbacks.count == 1 && automatic.timer.phase == .ready && automatic.sessions.count == 1
+                               && automatic.sessions[0].duration >= 1 && automatic.lastFocusInterruption == reason
+                               && !automatic.focusCompletionAlertActive && played.isEmpty,
+                               "focus interruption: \(label) auto-stops a seeded \(mode.title) quietly")
+                privateWorkspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+                recorder.check(automatic.timer.phase == .ready && automatic.sessions.count == 1,
+                               "focus interruption: \(label) wake does not resume or duplicate focus")
+            } catch { recorder.fail("focus interruption: \(label) fixture failed: \(error)") }
+        }
+
+        let baseline = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 20)
+        let exactElapsed: TimeInterval = 12.25
+        var timed = TimerState(mode: .focus, duration: 60)
+        var open = TimerState(mode: .openFocus)
+        timed.start(at: baseline)
+        open.start(at: baseline)
+        var paused = timed
+        var pausedOpen = open
+        paused.pause(at: baseline.addingTimeInterval(exactElapsed))
+        pausedOpen.pause(at: baseline.addingTimeInterval(exactElapsed))
+        let directCases: [(String, TimerState, Date, FocusInterruption, TimeInterval, Bool)] = [
+            ("immediate", open, baseline.addingTimeInterval(0.2), .offline, 0, false),
+            ("timed", timed, baseline.addingTimeInterval(exactElapsed), .offline, exactElapsed, true),
+            ("open", open, baseline.addingTimeInterval(exactElapsed), .sleep, exactElapsed, false),
+            ("paused", paused, baseline.addingTimeInterval(100), .offline, exactElapsed, false),
+            ("paused-open", pausedOpen, baseline.addingTimeInterval(100), .sleep, exactElapsed, false),
+            ("overdue", timed, baseline.addingTimeInterval(100), .sleep, 60, false)
+        ]
+        for (label, timer, stopAt, reason, expectedDuration, usesJournal) in directCases {
+            let stateDirectory = directory.appendingPathComponent("direct-\(label)", isDirectory: true)
+            let journalURL = stateDirectory.appendingPathComponent("sessions.md")
+            var preferences = interruptionPreferences
+            if usesJournal { preferences.journalPath = journalURL.path }
+            do {
+                try write(archive: LocalArchive(timer: timer, preferences: preferences), to: archiveURL(in: stateDirectory))
+                let direct = AppModel(dataDirectory: stateDirectory, syncJournalOnLaunch: false)
+                direct.stopFocusForInterruption(reason, at: stopAt)
+                direct.stopFocusForInterruption(reason, at: stopAt.addingTimeInterval(1))
+                if expectedDuration == 0 {
+                    recorder.check(direct.timer.phase == .ready && direct.sessions.isEmpty,
+                                   "focus interruption: a sub-second disconnect leaves no empty history row")
+                    continue
+                }
+                let session = direct.sessions.first
+                recorder.check(direct.timer.phase == .ready && direct.sessions.count == 1 && session?.id == timer.sessionID
+                               && approximately(session?.duration ?? 0, expectedDuration) && direct.lastFocusInterruption == reason
+                               && !direct.focusCompletionAlertActive,
+                               "focus interruption: \(label) records exact active time once and returns ready")
+                guard usesJournal else { continue }
+                recorder.check(waitForJournal(direct), "focus interruption: journal sync reaches idle")
+                let journal = try MarkdownJournal.read(from: journalURL)
+                let restored = AppModel(dataDirectory: stateDirectory, syncJournalOnLaunch: false)
+                recorder.check(restored.timer.phase == .ready && journal.count == 1 && restored.sessions.count == 1
+                               && journal.first?.id == timer.sessionID && restored.sessions.first?.id == timer.sessionID
+                               && approximately(journal.first?.duration ?? 0, expectedDuration)
+                               && approximately(restored.sessions.first?.duration ?? 0, expectedDuration),
+                               "focus interruption: journal and restoration retain the interrupted session once")
+            } catch { recorder.fail("focus interruption: \(label) fixture failed: \(error)") }
+        }
     }
 
     private static func testCustomDurationsAndSettings(in directory: URL, recorder: inout Recorder) {

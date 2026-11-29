@@ -15,6 +15,12 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
 - **Open focus.** Choose **∞ Open focus** to count up from zero with your usual
   Focus shortcuts and reminders. Pause and continue whenever you like. Choose
   **Finish** to save your active time to history and your Markdown journal.
+- **Automatic stop.** While Still is running, a timed or open focus session ends
+  quietly when your Mac goes to sleep or macOS reports no available network path.
+  Still records the time you spent focusing, excluding pauses. An interruption before
+  the first second leaves history empty for that session. Open the timer controls to
+  see why it stopped. Start a new session when you're ready after waking or reconnecting.
+  The network check listens for system events and sends no probes.
 - **A little sense of time.** A fine sage progress line fills as the session elapses; it dims when paused.
 - **Gentle motion.** The panel opens around the countdown, with a soft control reveal.
   Rapid reversals stay smooth, and macOS Reduce Motion is respected.
@@ -30,8 +36,9 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   window shadow. Reduce Transparency uses a solid surface for readability.
 - **Your sessions, in Markdown.** Pick an existing `.md` file or a new path. Still
   appends completed focus sessions, preserving your notes and avoiding duplicates.
-- **Focus completion.** Your selected timer sound plays when a focus timer ends. A high-contrast
-  completion panel stays visible until you dismiss it or start your break, including when muted.
+- **Focus completion.** Reaching a deadline or choosing **Finish** plays your selected
+  timer sound. The completion panel gives one soft pulse and stays visible until
+  you dismiss it or start a break. Reduce Motion keeps the panel still.
 - **macOS Focus.** In Preferences, enter the names of two Apple shortcuts to turn your
   system Focus on and off. Still runs the first when you start or resume a focus session.
   Opening Still or showing the timer leaves your current Focus alone. Finishing or
@@ -65,8 +72,8 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   Still quits, or the battery drops below 10% while unplugged.
 - **A little perspective.** An expanded-only thought, with a quiet button for the next one.
   Edit your own local collection; thoughts stay still until you choose another.
-- **Reliable timing.** Both timer modes preserve the clock across sleep and relaunch.
-  Breaks and unfinished intervals never count as focus sessions.
+- **Reliable timing.** Timers restore on relaunch. Breaks keep their original deadlines
+  across sleep. A manual reset discards the unfinished interval.
 
 ## Build and run
 
@@ -129,7 +136,7 @@ The menu-bar leaf can show or hide the timer, open history, or quit. Hidden time
 keep running. Quitting leaves an already-scheduled notification intact; a completed
 session is reconciled on the next launch. The live focus chime follows Still’s sound
 switch and the Mac’s output volume. Notifications delivered by macOS follow its Focus
-and notification settings. During sleep the Mac can play a sound only after waking.
+and notification settings.
 
 ## Your data
 
@@ -245,8 +252,9 @@ set -o pipefail
 ```
 
 The diagnostic records first display and first expansion separately, then samples the
-warmed compact and expanded panels for timed and open-ended focus. It also exercises
-preferences and appearance changes. Each TSV row identifies the state, sample window,
+warmed compact and expanded panels for timed and open-ended focus. It samples the
+settled completion panel, active network observation, and idle after a simulated sleep.
+It also exercises preferences and appearance changes. Each TSV row identifies the state, sample window,
 measurements, applicable limit and result. Compare matching scenario and view rows. Footprint is sampled at the beginning and end of each
 window. Settled CPU limits are 5% for idle or paused panels, 15% while the clock runs,
 and 20% with preferences open. After warming preferences once, three more open/close

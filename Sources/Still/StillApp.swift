@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var model: AppModel!
     private var focusTargets: FocusTargetStore!
     private var focusMonitor: FocusReminderMonitor?
+    private var interruptionMonitor: FocusInterruptionMonitor?
     private let focusShortcutRunner = FocusShortcutRunner()
     private var shortcutLifecycle: FocusShortcutLifecycle!
     private let panelState = PanelState()
@@ -128,12 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.showRestReminder(active)
             }
         }
-        if !preview || windowSelfTest {
+        if !preview || windowSelfTest || renderSelfTest {
             focusCompletionObservation = model.$focusCompletionAlertActive.removeDuplicates().sink { [weak self] active in
                 self?.showFocusCompletion(active)
             }
         }
         if !preview {
+            interruptionMonitor = FocusInterruptionMonitor(model: model)
             observedTimer = model.timer
             timerObservation = model.$timer.sink { [weak self] timer in
                 self?.handleFocusTimerChange(timer)
@@ -333,7 +335,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         if focusCompletionWindow == nil {
-            let window = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 190),
+            let window = FloatingPanel(contentRect: NSRect(x: 0, y: 0,
+                                                            width: FocusCompletionMetrics.cardWidth + 2 * FocusCompletionMetrics.glowInset,
+                                                            height: 256),
                                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.title = "Still — Focus complete"
             window.isOpaque = false
@@ -347,16 +351,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             window.level = .statusBar
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             let hosting = NSHostingView(rootView: FocusCompletionView(model: model))
-            hosting.sizingOptions = []
+            hosting.sizingOptions = [.intrinsicContentSize]
             window.contentView = hosting
+            // The duration label can wrap, so size the borderless panel from the
+            // completed SwiftUI tree instead of relying on a fixed 190 pt height.
+            window.setContentSize(hosting.fittingSize)
             focusCompletionWindow = window
         }
         guard let focusCompletionWindow else { return }
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        focusCompletionWindow.setFrameOrigin(NSPoint(x: visible.maxX - focusCompletionWindow.frame.width - 28,
-                                                     y: visible.maxY - focusCompletionWindow.frame.height - 42))
+        // Position the card, rather than its transparent glow canvas, at the
+        // established screen insets.
+        focusCompletionWindow.setFrameOrigin(NSPoint(
+            x: visible.maxX - focusCompletionWindow.frame.width - FocusCompletionMetrics.screenRightInset + FocusCompletionMetrics.glowInset,
+            y: visible.maxY - focusCompletionWindow.frame.height - FocusCompletionMetrics.screenTopInset + FocusCompletionMetrics.glowInset
+        ))
         focusCompletionWindow.orderFrontRegardless()
     }
     func windowDidMove(_ notification: Notification) {

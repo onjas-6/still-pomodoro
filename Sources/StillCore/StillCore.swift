@@ -221,6 +221,15 @@ public struct TimerState: Codable, Sendable {
         return deliverCompletionIfNeeded()
     }
 
+    /// End an interrupted focus, archiving active time once the session has reached its first second.
+    public mutating func interruptFocus(at date: Date) -> FocusSession? {
+        guard mode.isFocus, phase == .running || phase == .paused else { return nil }
+        defer { reset() }
+        let worked = elapsed(at: date)
+        guard worked >= 1, let id = sessionID, let startedAt else { return nil }
+        return FocusSession(id: id, startedAt: startedAt, completedAt: min(deadline ?? date, date), duration: worked)
+    }
+
     private mutating func complete(at date: Date) {
         remaining = 0
         deadline = nil

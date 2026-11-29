@@ -86,6 +86,7 @@ enum FocusReminderSelfTest {
         await wait { clock.duration != nil }
         model.advance(to: model.timer.deadline!.addingTimeInterval(1))
         check(!visible(nudge) && visible(completion), "Muted completion replaces distraction with completion window")
+        await completionRenderingChecks(title: completion, check: check)
         clock.finish()
         await Task.yield()
         model.primaryAction()
@@ -120,6 +121,86 @@ enum FocusReminderSelfTest {
         for failure in failures { print("FAIL: \(failure)") }
         print("Focus reminder window checks " + (failures.isEmpty ? "passed" : "failed"))
         return failures.isEmpty ? 0 : 1
+    }
+
+    /// Samples the real hosted SwiftUI backing store. A frame-only assertion
+    /// cannot catch a shadow that reaches the edge of a transparent panel.
+    private static func completionRenderingChecks(title: String, check: (Bool, String) -> Void) async {
+        guard let window = NSApp.windows.first(where: { $0.title == title && $0.isVisible }),
+              let content = window.contentView else {
+            check(false, "Focus completion has a visible canvas for graphical checks")
+            return
+        }
+        // Capture late in the finite first pulse, when the halo is closest to
+        // its largest rendered extent.
+        try? await Task.sleep(for: .milliseconds(550))
+        content.displayIfNeeded()
+
+        let inset = FocusCompletionMetrics.glowInset
+        let canvas = content.bounds
+        check(abs(canvas.width - (FocusCompletionMetrics.cardWidth + 2 * inset)) < 1,
+              "Focus completion canvas leaves symmetric horizontal glow room")
+        check(canvas.height > 2 * inset,
+              "Focus completion canvas grows for its card content")
+
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let cardFrame = window.frame.insetBy(dx: inset, dy: inset)
+        check(abs(cardFrame.maxX - (visible.maxX - FocusCompletionMetrics.screenRightInset)) < 1
+                  && abs(cardFrame.maxY - (visible.maxY - FocusCompletionMetrics.screenTopInset)) < 1,
+              "Focus completion card keeps its screen placement inside the glow canvas")
+
+        guard canvas.width > 0, canvas.height > 0,
+              let image = content.bitmapImageRepForCachingDisplay(in: canvas) else {
+            check(false, "Focus completion backing store can be sampled")
+            return
+        }
+        content.cacheDisplay(in: canvas, to: image)
+        if let path = ProcessInfo.processInfo.environment["STILL_COMPLETION_SNAPSHOT"], !path.isEmpty {
+            let output = URL(fileURLWithPath: path)
+            guard let png = image.representation(using: .png, properties: [:]) else {
+                check(false, "Focus completion snapshot can be encoded when requested")
+                return
+            }
+            do {
+                try png.write(to: output, options: .atomic)
+            } catch {
+                check(false, "Focus completion snapshot is written when requested")
+                return
+            }
+        }
+        var leftEdgeAlpha: CGFloat = 0
+        var rightEdgeAlpha: CGFloat = 0
+        var firstVisibleColumn: Int?
+        var lastVisibleColumn: Int?
+        let centerY = image.pixelsHigh / 2
+        var opaqueCenterPixels = 0
+        for x in 0..<image.pixelsWide {
+            let alpha = image.colorAt(x: x, y: centerY)?.alphaComponent ?? 0
+            if alpha > 0.02 {
+                firstVisibleColumn = firstVisibleColumn ?? x
+                lastVisibleColumn = x
+            }
+            if alpha > 0.98 { opaqueCenterPixels += 1 }
+        }
+        for y in 0..<image.pixelsHigh {
+            leftEdgeAlpha = max(leftEdgeAlpha, image.colorAt(x: 0, y: y)?.alphaComponent ?? 0)
+            rightEdgeAlpha = max(rightEdgeAlpha, image.colorAt(x: image.pixelsWide - 1, y: y)?.alphaComponent ?? 0)
+        }
+        check(opaqueCenterPixels > image.pixelsWide / 2,
+              "Focus completion renders a nonempty opaque card")
+        check(leftEdgeAlpha < 0.02 && rightEdgeAlpha < 0.02,
+              "Focus completion glow remains within both rendered canvas edges")
+        guard let firstVisibleColumn, let lastVisibleColumn else {
+            check(false, "Focus completion exposes visible pixels inside its canvas")
+            return
+        }
+        let leftClearPixels = firstVisibleColumn
+        let rightClearPixels = image.pixelsWide - lastVisibleColumn - 1
+        check(leftClearPixels > 0 && rightClearPixels > 0
+                  && abs(leftClearPixels - rightClearPixels) <= 1,
+              "Focus completion keeps matching clear space at both rendered edges")
     }
 
     /// Uses only fake monotonic values; no real input state or sound is observed.

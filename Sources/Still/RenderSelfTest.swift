@@ -48,6 +48,9 @@ enum RenderSelfTest {
         model.preferences.edgeStyle = "diffuse"
         model.preferences.compactScale = 1.45
         model.savePreferences()
+        let workspace = NotificationCenter()
+        let interruptions = FocusInterruptionMonitor(model: model, workspace: workspace)
+        defer { withExtendedLifetime(interruptions) {} }
 
         print("scenario\tview\tattempt\tsample_s\tcpu_percent\tcpu_limit_percent\tfootprint_start_mib\tfootprint_end_mib\tinterrupt_wakeups_per_s\tinterrupt_limit_per_s\tpackage_idle_wakeups_per_s\tresult")
         guard NSScreen.main != nil, let panel = NSApp.windows.first(where: { $0.identifier?.rawValue == "StillFloatingTimer" }) else {
@@ -55,19 +58,20 @@ enum RenderSelfTest {
             return 1
         }
         var failures = 0
-        func settingsVisible() -> Bool {
-            NSApp.windows.contains { $0.title == "Still — Preferences" && $0.isVisible && $0.contentView != nil }
+        func windowVisible(_ title: String) -> Bool {
+            NSApp.windows.contains { $0.title == title && $0.isVisible && $0.contentView != nil }
         }
         func number(_ value: Double) -> String {
             String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         }
         @discardableResult
         func measure(_ name: String, expanded: Bool, mode: TimerMode, phase: TimerPhase,
-                     settings: Bool = false, firstUse: Bool = false) async throws -> Double {
+                     settings: Bool = false, completion: Bool = false, firstUse: Bool = false) async throws -> Double {
             // The production compact panel scales from 52 pt high; the expanded panel is 300 pt high.
             let compactHeight = (52 * model.preferences.compactScale).rounded()
             func snapshot() throws -> Sample {
-                guard panel.isVisible, panel.contentView != nil, settingsVisible() == settings,
+                guard panel.isVisible, panel.contentView != nil, windowVisible("Still — Preferences") == settings,
+                      windowVisible("Still — Focus complete") == completion,
                       (panel.frame.height > compactHeight + 1) == expanded,
                       model.timer.mode == mode, model.timer.phase == phase else {
                     throw InvalidSample("Unexpected window or timer state during " + name)
@@ -129,7 +133,12 @@ enum RenderSelfTest {
             try await measureTimer("focus-paused", .focus, .paused)
             model.primaryAction()
             guard let deadline = model.timer.deadline else { throw InvalidSample("Missing focus deadline") }
+            setExpanded(false)
             model.advance(to: deadline)
+            // Sample the cue while it remains visible after its entrance motion.
+            try await Task.sleep(for: .seconds(2))
+            try await measure("completion-panel-settled", expanded: false, mode: .focus, phase: .completed, completion: true)
+            model.dismissFocusCompletionAlert()
             try await measureTimer("focus-completed", .focus, .completed)
 
             model.startOpenFocus()
@@ -137,6 +146,7 @@ enum RenderSelfTest {
             model.primaryAction()
             try await measureTimer("open-focus-paused", .openFocus, .paused)
             model.finishOpenFocus()
+            model.dismissFocusCompletionAlert()
             try await measureTimer("open-focus-completed", .openFocus, .completed)
 
             setExpanded(false)
@@ -147,10 +157,10 @@ enum RenderSelfTest {
             for _ in 0..<3 {
                 showSettings()
                 try await Task.sleep(for: .milliseconds(750))
-                guard settingsVisible() else { throw InvalidSample("Preferences failed to open") }
+                guard windowVisible("Still — Preferences") else { throw InvalidSample("Preferences failed to open") }
                 closeSettings()
                 try await Task.sleep(for: .milliseconds(750))
-                guard !settingsVisible() else { throw InvalidSample("Preferences failed to close") }
+                guard !windowVisible("Still — Preferences") else { throw InvalidSample("Preferences failed to close") }
             }
             let closed = try await measure("settings-closed-after-cycles", expanded: false, mode: .openFocus, phase: .completed)
             let growth = closed - warmed
@@ -168,6 +178,11 @@ enum RenderSelfTest {
                 model.savePreferences()
                 try await measure(edge, expanded: false, mode: .openFocus, phase: .completed)
             }
+
+            model.startOpenFocus()
+            try await measure("before-sleep", expanded: false, mode: .openFocus, phase: .running)
+            workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+            try await measure("after-sleep-stop", expanded: false, mode: .openFocus, phase: .ready)
         } catch {
             print("# FAIL: \(error)")
             return 1

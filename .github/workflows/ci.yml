@@ -26,7 +26,15 @@ jobs:
           done
       - name: Test native windows and focus reminders on the hosted desktop
         timeout-minutes: 3
+        env:
+          STILL_COMPLETION_SNAPSHOT: build/focus-complete.png
         run: ./build/Still.app/Contents/MacOS/Still --window-self-test --show-test-windows
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Still-focus-complete
+          path: build/focus-complete.png
+          if-no-files-found: ignore
       - name: Check feature resource budgets
         timeout-minutes: 5
         shell: bash

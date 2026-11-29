@@ -1,6 +1,18 @@
 // Created 2026-11-25 · Codex
 import SwiftUI
 
+/// Geometry shared by the completion view and its borderless AppKit canvas.
+/// The canvas inset must cover the strongest glow so the panel's backing store
+/// never cuts it off at either side.
+enum FocusCompletionMetrics {
+    static let cardWidth: CGFloat = 400
+    static let glowInset: CGFloat = 28
+    // Leave a little display margin after the canvas so its transparent edge
+    // never falls beyond the visible frame.
+    static let screenRightInset: CGFloat = 34
+    static let screenTopInset: CGFloat = 42
+}
+
 /// A local, actionable focus-completion cue. It stays visible independently of
 /// the system notification sound, so completing a session remains apparent when
 /// the Mac or Still's chime is muted.
@@ -31,6 +43,9 @@ struct FocusCompletionView: View {
             Text("\(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))) completed")
                 .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 10) {
                 Button("Not now") { model.dismissFocusCompletionAlert() }
@@ -43,20 +58,37 @@ struct FocusCompletionView: View {
             .controlSize(.regular)
         }
         .padding(24)
-        .frame(width: 400)
+        .frame(width: FocusCompletionMetrics.cardWidth)
         .background {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(fill)
                 .overlay {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(accent.opacity(glowing ? 0.92 : 0.35), lineWidth: glowing ? 4 : 2)
+                    .strokeBorder(accent.opacity(glowing ? 0.92 : 0.35), lineWidth: glowing ? 4 : 2)
                 }
-                .shadow(color: accent.opacity(glowing ? 0.42 : 0.16), radius: glowing ? 25 : 12)
+                .shadow(color: accent.opacity(glowing ? 0.42 : 0.16), radius: glowing ? 20 : 10)
         }
+        // This transparent canvas is part of the view's intrinsic size. It gives
+        // the animated shadow equal room on all four sides while keeping the
+        // card itself at the established 400 pt width.
+        .padding(FocusCompletionMetrics.glowInset)
+        .fixedSize(horizontal: true, vertical: true)
         .foregroundStyle(primary)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) { glowing = true }
+        .task(id: reduceMotion) {
+            guard !reduceMotion else {
+                glowing = false
+                return
+            }
+            // A short acknowledgement pulse is noticeable without leaving a
+            // continuous compositor animation behind while the cue is open.
+            withAnimation(.easeInOut(duration: 0.65)) { glowing = true }
+            do {
+                try await Task.sleep(for: .milliseconds(650))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.65)) { glowing = false }
         }
         .preferredColorScheme(model.preferences.preferredColorScheme())
         .accessibilityElement(children: .contain)

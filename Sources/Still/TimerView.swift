@@ -122,7 +122,8 @@ struct TimerView: View {
                 .font(.system(size: 8.5, weight: .medium)).tracking(1.2).foregroundStyle(palette.secondary)
                 activeControls
             } else {
-                Text(model.timer.phase == .completed ? "A MOMENT, WELL SPENT" : "MAKE ROOM FOR FOCUS")
+                Text(model.lastFocusInterruption?.rawValue.uppercased()
+                     ?? (model.timer.phase == .completed ? "A MOMENT, WELL SPENT" : "MAKE ROOM FOR FOCUS"))
                     .font(.system(size: 8.5, weight: .medium)).tracking(1.25).foregroundStyle(palette.secondary)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {

@@ -25,13 +25,20 @@ private enum JournalSyncResult: Sendable {
     case failure(String)
 }
 
+enum FocusInterruption: String {
+    case offline = "Stopped · Offline"
+    case sleep = "Stopped · Mac slept"
+}
+
 @MainActor
 final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published private(set) var timer = TimerState() {
         didSet {
+            if timer.phase != .ready || timer.mode != oldValue.mode { lastFocusInterruption = nil }
             if timer.phase != oldValue.phase { scheduleClock() }
         }
     }
+    private(set) var lastFocusInterruption: FocusInterruption?
     @Published private(set) var sessions: [FocusSession] = []
     @Published var preferences = Preferences()
     @Published private(set) var now = Date()
@@ -218,6 +225,15 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         recordCompletion(session)
         presentFocusCompletion()
     }
+    func stopFocusForInterruption(_ reason: FocusInterruption, at date: Date = Date()) {
+        guard timer.mode.isFocus, isInProgress else { return }
+        lastFocusInterruption = reason
+        let session = timer.interruptFocus(at: date)
+        now = date
+        syncNotification(requestPermission: false)
+        if let session { recordCompletion(session) }
+        else { persist() }
+    }
     func startBreak(_ mode: TimerMode) {
         guard !mode.isFocus else { return }
         startInterval(mode, duration: duration(for: mode))
@@ -240,6 +256,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         syncNotification(requestPermission: false)
     }
     func reset() {
+        lastFocusInterruption = nil
         focusCompletionAlertActive = false
         timer.configure(mode: timer.mode, duration: duration(for: timer.mode))
         now = Date()
@@ -623,7 +640,12 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
             do {
                 try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-                if generation == notificationGeneration { systemChimeScheduled = usesSystemChime }
+                if generation == notificationGeneration {
+                    systemChimeScheduled = usesSystemChime
+                } else if timer.phase != .running || timer.deadline == nil {
+                    // The session may have stopped while the system was accepting its request.
+                    center.removePendingNotificationRequests(withIdentifiers: [id])
+                }
             } catch { notificationStatus = "Could not schedule: \(error.localizedDescription)" }
         }
     }
