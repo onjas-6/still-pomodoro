@@ -240,11 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.setExpanded(false)
             }
         }
-        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.type == .keyDown, event.window === self.panel, self.panelState.expanded {
+            if event.window === self.panel, self.panelState.expanded {
                 if event.keyCode == 53 { self.setExpanded(false); return nil }
-                if event.keyCode == 49 {
+                // Leave keyboard activation of focused controls to AppKit while the timer runs.
+                if event.keyCode == 49, self.model.timer.phase != .running {
                     self.model.primaryAction()
                     if self.model.timer.phase == .running { self.setExpanded(false) }
                     return nil
