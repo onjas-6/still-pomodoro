@@ -211,7 +211,9 @@ enum FocusReminderSelfTest {
         var uptimeStart: TimeInterval = 1_000
         var desktopAvailable = true
         var playedTones: [AlertTone] = []
-        let model = AppModel(dataDirectory: directory, preview: true, playTone: { playedTones.append($0) })
+        let model = AppModel(dataDirectory: directory, preview: true, playTone: { tone in
+            if tone != .focusStart { playedTones.append(tone) }
+        })
         var chimes: Int { playedTones.count }
         let clock = SnoozeClock()
         let monitor = FocusReminderMonitor(

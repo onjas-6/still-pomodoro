@@ -18,6 +18,7 @@ let feltPianoURL = resourcesURL.appendingPathComponent("StillFeltPiano.aiff")
 let kalimbaURL = resourcesURL.appendingPathComponent("StillKalimba.aiff")
 let glassURL = resourcesURL.appendingPathComponent("StillGlass.aiff")
 let woodURL = resourcesURL.appendingPathComponent("StillWood.aiff")
+let focusStartURL = resourcesURL.appendingPathComponent("StillFocusStart.aiff")
 
 try fileManager.createDirectory(at: resourcesURL, withIntermediateDirectories: true)
 
@@ -414,6 +415,18 @@ func glassVoice(t: Float, onset: Float, frequency: Float, amplitude: Float) -> F
     return amplitude * attack(local, over: 0.015) * bell
 }
 
+func focusStartVoice(t: Float, onset: Float, frequency: Float, amplitude: Float) -> Float {
+    let local = t - onset
+    guard local >= 0 else { return 0 }
+    // A soft, intentionally brief mallet-like voice. This is separate from the
+    // longer completion cues so beginning a focus session feels light and clear.
+    let body =
+        0.88 * sine(frequency, local, phase: 0.20) * exp(-local / 0.27) +
+        0.16 * sine(frequency * 2.003, local, phase: 1.05) * exp(-local / 0.12) +
+        0.05 * sine(frequency * 3.01, local, phase: 2.12) * exp(-local / 0.07)
+    return amplitude * attack(local, over: 0.018) * body
+}
+
 func createAlertSounds() throws -> [(String, Float)] {
     let pianoDuration: Float = 1.80
     let pianoPeak = try writeAlertSound(to: feltPianoURL, duration: pianoDuration, peakTarget: 0.50) { time in
@@ -448,11 +461,22 @@ func createAlertSounds() throws -> [(String, Float)] {
             0.08 * sine(1_390, time, phase: 2.46) * exp(-time / 0.020)
         return attack(time, over: 0.004) * tap * release(time, duration: woodDuration)
     }
+
+    let focusStartDuration: Float = 0.78
+    let focusStartPeak = try writeAlertSound(to: focusStartURL, duration: focusStartDuration, peakTarget: 0.36) { time in
+        let notes =
+            focusStartVoice(t: time, onset: 0.000, frequency: 391.995, amplitude: 0.80) + // G4
+            focusStartVoice(t: time, onset: 0.135, frequency: 493.883, amplitude: 0.62) + // B4
+            focusStartVoice(t: time, onset: 0.270, frequency: 587.330, amplitude: 0.48)   // D5
+        return notes * release(time, duration: focusStartDuration, over: 0.060)
+    }
+
     return [
         ("StillFeltPiano.aiff", pianoPeak),
         ("StillKalimba.aiff", kalimbaPeak),
         ("StillGlass.aiff", glassPeak),
-        ("StillWood.aiff", woodPeak)
+        ("StillWood.aiff", woodPeak),
+        ("StillFocusStart.aiff", focusStartPeak)
     ]
 }
 

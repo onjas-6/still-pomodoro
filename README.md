@@ -10,8 +10,10 @@ A native SwiftUI + AppKit companion that sits lightly above your desktop.
 **128 × 52 points** by default, with clear minutes and smaller,
 softer seconds on a translucent surface. No accounts, analytics, or network requests.
 
-- **Click to expand.** Choose 30, 45, or 60 minutes and the controls disappear again.
-  Use the pencil to edit all three shortcuts in Preferences.
+- **Click to expand.** Choose 30, 45, or 60 minutes from the preset row, or choose
+  **Open focus** below it. Use the pencil to edit all three presets in Preferences.
+- **Focus start.** A brief rising chime and a sweep across the timer mark a new session.
+  The chime follows **Timer and inactivity sounds**, and the sweep respects macOS Reduce Motion.
 - **Open focus.** Choose **∞ Open focus** to count up from zero with your usual
   Focus shortcuts and reminders. Pause and continue whenever you like. Choose
   **Finish** to save your active time to history and your Markdown journal and
@@ -208,7 +210,7 @@ For an intentional visual check on a dedicated test desktop, pass
 and interactive `--preview` require the same explicit opt-in. These checks can bring
 windows to the foreground on that desktop.
 
-Run `swift scripts/generate-assets.swift --alert-sounds` to regenerate the four instrument sounds.
+Run `swift scripts/generate-assets.swift --alert-sounds` to regenerate the instrument sounds and focus-start chime.
 Run it without arguments to regenerate all assets.
 
 ### Feature resource acceptance

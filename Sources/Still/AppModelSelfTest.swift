@@ -23,6 +23,7 @@ enum AppModelSelfTest {
             testCompletedFocusPersistsOnce(in: root.appendingPathComponent("completed", isDirectory: true), recorder: &recorder)
             testFocusWebsites(in: root.appendingPathComponent("focus-websites"), recorder: &recorder)
             testFocusCompletionAlert(in: root.appendingPathComponent("completion-alert", isDirectory: true), recorder: &recorder)
+            testFocusStartCue(in: root.appendingPathComponent("start-cue", isDirectory: true), recorder: &recorder)
             testFocusInterruptions(in: root.appendingPathComponent("focus-interruptions", isDirectory: true), recorder: &recorder)
             try testAlertTones(in: root.appendingPathComponent("alert-tones"), recorder: &recorder)
             testFocusShortcuts(recorder: &recorder)
@@ -85,14 +86,55 @@ enum AppModelSelfTest {
         guard let focusDeadline = model.timer.deadline else { recorder.fail("sounds: focus did not start"); return }
         model.advance(to: focusDeadline)
         model.advance(to: focusDeadline.addingTimeInterval(1))
-        recorder.check(played == [.feltPiano], "sounds: a running focus uses the latest choice exactly once")
+        recorder.check(played == [.focusStart, .feltPiano], "sounds: a running focus uses the latest completion choice exactly once")
         model.startBreak(.shortBreak)
         guard let breakDeadline = model.timer.deadline else { recorder.fail("sounds: break did not start"); return }
         model.advance(to: breakDeadline)
-        recorder.check(played == [.feltPiano, .feltPiano], "sounds: a break ends with the selected timer tone")
+        recorder.check(played == [.focusStart, .feltPiano, .feltPiano], "sounds: a break ends with the selected timer tone")
         let restored = AppModel(dataDirectory: directory, syncJournalOnLaunch: false)
         recorder.check(restored.preferences.timerTone == .feltPiano && restored.preferences.inactivityTone == .wood,
                        "sounds: timer and inactivity choices restore independently")
+    }
+
+    private static func testFocusStartCue(in directory: URL, recorder: inout Recorder) {
+        var played: [AlertTone] = []
+        var started: [UUID] = []
+        let model = AppModel(dataDirectory: directory, syncJournalOnLaunch: false, playTone: { played.append($0) })
+        let observation = model.focusStarts.sink { started.append($0) }
+        defer { observation.cancel() }
+
+        model.startFocus(minutes: 30)
+        recorder.check(started.count == 1 && started.last == model.timer.sessionID && played == [.focusStart],
+                       "focus start: a preset emits one visual and one audible cue")
+        model.startOpenFocus()
+        model.primaryAction()
+        model.primaryAction()
+        recorder.check(started.count == 1 && played == [.focusStart],
+                       "focus start: blocked starts, pause and resume leave the cue alone")
+        let restored = AppModel(dataDirectory: directory, syncJournalOnLaunch: false, playTone: { played.append($0) })
+        recorder.check(restored.timer.sessionID == model.timer.sessionID && played == [.focusStart],
+                       "focus start: restoring a running session is silent")
+
+        model.reset()
+        model.startBreak(.shortBreak)
+        recorder.check(started.count == 1 && played == [.focusStart], "focus start: a break has no start cue")
+        model.reset()
+        model.startOpenFocus()
+        recorder.check(started.count == 2 && started.last == model.timer.sessionID && played == [.focusStart, .focusStart],
+                       "focus start: open focus emits the same cue as a preset")
+        model.reset()
+        model.selectMode(.focus)
+        model.preferences.soundEnabled = false
+        model.primaryAction()
+        recorder.check(started.count == 3 && played == [.focusStart, .focusStart],
+                       "focus start: a muted primary action still requests the visual cue")
+        model.reset()
+        model.startBreak(.shortBreak)
+        if let deadline = model.timer.deadline { model.advance(to: deadline) }
+        model.primaryAction()
+        recorder.check(started.count == 4 && started.last == model.timer.sessionID && model.timer.mode == .focus,
+                       "focus start: returning from a completed break emits the cue")
+        model.reset()
     }
 
     private static func testFocusShortcuts(recorder: inout Recorder) {

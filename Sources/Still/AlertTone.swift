@@ -7,6 +7,7 @@ enum AlertTone: String, CaseIterable, Codable, Identifiable {
     case glass
     case wood
     case tink
+    case focusStart
 
     var id: Self { self }
 
@@ -18,6 +19,7 @@ enum AlertTone: String, CaseIterable, Codable, Identifiable {
         case .glass: "Glass bell"
         case .wood: "Wood block"
         case .tink: "Soft tap"
+        case .focusStart: "Focus start"
         }
     }
 
@@ -30,9 +32,11 @@ enum AlertTone: String, CaseIterable, Codable, Identifiable {
         case .glass: "StillGlass"
         case .wood: "StillWood"
         case .tink: nil
+        case .focusStart: "StillFocusStart"
         }
     }
 
     /// Timer sounds must be bundled so notifications can play them after Still quits.
-    static var timerChoices: [Self] { allCases.filter { $0.resourceName != nil } }
+    static let timerChoices: [Self] = [.stillChime, .feltPiano, .kalimba, .glass, .wood]
+    static let inactivityChoices: [Self] = timerChoices + [.tink]
 }

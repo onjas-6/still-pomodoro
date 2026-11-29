@@ -182,7 +182,7 @@ struct PreferencesView: View {
         section("ALERTS") {
             Toggle("Timer and inactivity sounds", isOn: $model.preferences.soundEnabled)
             soundRow("Timer sound", selection: $model.preferences.timerTone, choices: AlertTone.timerChoices)
-            soundRow("Inactivity sound", selection: $model.preferences.inactivityTone, choices: AlertTone.allCases)
+            soundRow("Inactivity sound", selection: $model.preferences.inactivityTone, choices: AlertTone.inactivityChoices)
             Toggle("Notify when a timer ends", isOn: $model.preferences.notificationsEnabled)
             HStack(spacing: 8) {
                 Text(model.notificationStatus).font(.system(size: 10)).foregroundStyle(palette.secondary)

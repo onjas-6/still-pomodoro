@@ -81,18 +81,25 @@ enum WindowSelfTest {
         await settle(for: 400)
         checkWindow(
             panel,
-            expectedSize: NSSize(width: 256, height: 300),
+            expectedSize: NSSize(width: 256, height: 346),
             expectedAnchor: nil,
             label: "expanded panel",
             failures: &failures
         )
+        if let path = ProcessInfo.processInfo.environment["STILL_PRESETS_SNAPSHOT"], !path.isEmpty {
+            do {
+                try writeSnapshot(of: panel, to: URL(fileURLWithPath: path))
+            } catch {
+                failures.append("Expanded preset snapshot: \(error.localizedDescription)")
+            }
+        }
 
         setScale(3.0)
         flushPreferences()
         await settle()
         checkWindow(
             panel,
-            expectedSize: NSSize(width: 256, height: 300),
+            expectedSize: NSSize(width: 256, height: 346),
             expectedAnchor: nil,
             label: "expanded panel after scale change",
             failures: &failures
@@ -149,7 +156,7 @@ enum WindowSelfTest {
         await settle(for: 400)
         checkWindow(
             panel,
-            expectedSize: NSSize(width: 256, height: 300),
+            expectedSize: NSSize(width: 256, height: 346),
             expectedAnchor: nil,
             label: "rapid reversal settled expanded",
             failures: &failures
@@ -179,6 +186,19 @@ enum WindowSelfTest {
             print("FAIL: \(failure)")
         }
         return 1
+    }
+
+    private static func writeSnapshot(of panel: NSPanel, to url: URL) throws {
+        guard let view = panel.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        view.displayIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try png.write(to: url, options: .atomic)
     }
 
     private static func applyScale(

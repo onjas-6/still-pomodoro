@@ -186,7 +186,7 @@ struct Preferences: Codable {
     }
 
     private static func normalizedTimerTone(_ tone: AlertTone) -> AlertTone {
-        tone.resourceName == nil ? .stillChime : tone
+        AlertTone.timerChoices.contains(tone) ? tone : .stillChime
     }
 
     private static func normalizedColorTheme(_ value: String) -> String {

@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let scale = model.preferences.compactScale
         return NSSize(width: (128 * scale).rounded(), height: (52 * scale).rounded())
     }
-    private let expandedSize = NSSize(width: 256, height: 300)
+    private let expandedSize = NSSize(width: 256, height: 346)
 
     init(diagnostic: WindowDiagnostic?) {
         self.diagnostic = diagnostic
@@ -116,7 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             toggleExpanded: { [weak self] in self?.setExpanded(true) },
             collapse: { [weak self] in self?.setExpanded(false) },
             showHistory: { [weak self] in self?.showHistory() },
-            showSettings: { [weak self] in self?.showSettings() }))
+            showSettings: { [weak self] in self?.showSettings() },
+            isTimerVisible: { [weak self] in self?.panel.isVisible == true }))
         // This borderless panel owns its frame. Do not let SwiftUI install
         // content-size constraints while the compact/expanded hierarchy changes.
         hosting.sizingOptions = []

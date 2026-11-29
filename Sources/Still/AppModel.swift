@@ -46,6 +46,7 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     /// A live focus completion needs a visual path even when notifications or sound are off.
     /// This is deliberately transient: restored, already-expired timers do not re-present it.
     @Published private(set) var focusCompletionAlertActive = false
+    let focusStarts = PassthroughSubject<UUID, Never>()
     @Published var storageError: String?
     @Published var notificationStatus = "Not requested"
     @Published private(set) var bedtimeNotificationStatus = "Checking daily notification…"
@@ -204,12 +205,12 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         case .running: timer.pause(at: now)
         case .ready, .paused:
             focusCompletionAlertActive = false
-            timer.start(at: now)
+            startTimer()
         case .completed:
             focusCompletionAlertActive = false
             let next: TimerMode = timer.mode.isFocus ? suggestedBreakMode : .focus
             timer.configure(mode: next, duration: duration(for: next))
-            timer.start(at: now)
+            startTimer()
         }
         persist()
         syncNotification(requestPermission: timer.phase == .running)
@@ -245,9 +246,16 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
         now = Date()
         focusCompletionAlertActive = false
         timer.configure(mode: mode, duration: duration)
-        timer.start(at: now)
+        startTimer()
         persist()
         syncNotification(requestPermission: true)
+    }
+    private func startTimer() {
+        let isNewFocus = timer.phase == .ready && timer.mode.isFocus
+        timer.start(at: now)
+        guard isNewFocus, let sessionID = timer.sessionID else { return }
+        focusStarts.send(sessionID)
+        if preferences.soundEnabled { playTone(.focusStart) }
     }
     func selectMode(_ mode: TimerMode) {
         guard !isInProgress else { return }

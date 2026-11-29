@@ -22,8 +22,11 @@ struct TimerView: View {
     var collapse: () -> Void
     var showHistory: () -> Void
     var showSettings: () -> Void
+    var isTimerVisible: () -> Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StoredViewState private var hovering = false
+    @StoredViewState private var focusSweepID: UUID?
     private var palette: Palette { .resolved(theme: model.preferences.theme, scheme: colorScheme, colorTheme: model.preferences.colorTheme) }
     private var expansion: CGFloat { panelState.expansion }
     private var hasProgress: Bool { model.timer.phase != .ready && model.timer.mode != .openFocus }
@@ -33,6 +36,7 @@ struct TimerView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let scale = model.preferences.compactScale
+            let cornerRadius = blend(22 * scale, 26)
             // The time is a single persistent view; the surface opens around it.
             // Controls reveal only after there is room, so they never squeeze into the pill.
             let reveal = max(0, min(1, (expansion - 0.40) / 0.60))
@@ -87,12 +91,27 @@ struct TimerView: View {
                 SoftSurface(palette: palette,
                             opacity: Double(blend(model.preferences.backgroundOpacity, 0.94)),
                             expansion: expansion,
-                            cornerRadius: blend(22 * scale, 26),
+                            cornerRadius: cornerRadius,
                             hovering: hovering,
                             diffuse: model.preferences.edgeStyle == "diffuse")
+                    .overlay {
+                        if !reduceMotion, let focusSweepID, focusSweepID == model.timer.sessionID,
+                           model.timer.phase == .running {
+                            FocusStartSweep(size: size, cornerRadius: cornerRadius, palette: palette) {
+                                if self.focusSweepID == focusSweepID { self.focusSweepID = nil }
+                            }
+                            .id(focusSweepID)
+                        }
+                    }
             }
         }
         .onHover { hovering = $0 }
+        .onReceive(model.focusStarts) { id in
+            if !reduceMotion && isTimerVisible() { focusSweepID = id }
+        }
+        .onChange(of: model.timer.phase) { _, phase in
+            if phase != .running { focusSweepID = nil }
+        }
         .foregroundStyle(palette.ink)
         .preferredColorScheme(model.preferences.preferredColorScheme())
     }
@@ -123,9 +142,9 @@ struct TimerView: View {
                 activeControls
             } else {
                 Text(model.lastFocusInterruption?.rawValue.uppercased()
-                     ?? (model.timer.phase == .completed ? "A MOMENT, WELL SPENT" : "MAKE ROOM FOR FOCUS"))
+                     ?? (model.timer.phase == .completed ? "A MOMENT, WELL SPENT" : "FOCUS PRESETS"))
                     .font(.system(size: 8.5, weight: .medium)).tracking(1.25).foregroundStyle(palette.secondary)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         Button(action: showSettings) {
                             Image(systemName: "pencil").font(.system(size: 10)).frame(width: 22, height: 22)
@@ -133,9 +152,11 @@ struct TimerView: View {
                         .buttonStyle(QuietButtonStyle()).foregroundStyle(palette.secondary)
                         .help("Edit focus presets").accessibilityLabel("Edit focus presets")
                     }
-                HStack(spacing: 6) {
-                    ForEach(model.preferences.focusPresets.indices, id: \.self) { index in
-                        focusPreset(model.preferences.focusPresets[index], primary: index == 0)
+                VStack(spacing: 7) {
+                    HStack(spacing: 7) {
+                        ForEach(model.preferences.focusPresets.indices, id: \.self) { index in
+                            focusPreset(model.preferences.focusPresets[index], primary: index == 0)
+                        }
                     }
                     openFocusButton
                 }
@@ -198,13 +219,20 @@ struct TimerView: View {
             model.startFocus(minutes: minutes)
             collapse()
         } label: {
-            HStack(spacing: 4) {
-                Text("\(minutes)").font(.system(size: 15, weight: .medium, design: .rounded))
-                Text("min").font(.system(size: 10))
+            let shape = RoundedRectangle(cornerRadius: 12)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(minutes)").font(.system(size: 21, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Text("min").font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(primary ? palette.background.opacity(0.78) : palette.secondary)
             }
-            .frame(maxWidth: .infinity).frame(height: 34)
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity).frame(height: 44)
             .foregroundStyle(primary ? palette.background : palette.ink)
-            .background(primary ? palette.ink : palette.ink.opacity(0.055), in: Capsule())
+            .background(primary ? palette.ink : palette.ink.opacity(0.045), in: shape)
+            .overlay { shape.strokeBorder(palette.ink.opacity(primary ? 0 : 0.12)) }
+            .contentShape(shape)
         }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Start \(minutes) minute focus")
     }
     private var openFocusButton: some View {
@@ -212,20 +240,44 @@ struct TimerView: View {
             model.startOpenFocus()
             collapse()
         } label: {
-            VStack(spacing: 1) {
-                Image(systemName: "infinity").font(.system(size: 12, weight: .medium))
-                Text("Open focus").font(.system(size: 9.5, weight: .medium))
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .frame(maxWidth: .infinity).frame(height: 34)
-            .background(palette.ink.opacity(0.055), in: Capsule())
+            Label("Open focus", systemImage: "infinity")
+                .font(.system(size: 11, weight: .medium))
+                .frame(maxWidth: .infinity).frame(height: 28)
+                .background(palette.ink.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(QuietButtonStyle())
         .accessibilityLabel("Open focus")
         .help("Count up with your Focus settings until you finish")
     }
     private func startBreak(_ mode: TimerMode) { model.startBreak(mode); collapse() }
+}
+
+private struct FocusStartSweep: View {
+    let size: CGSize
+    let cornerRadius: CGFloat
+    let palette: Palette
+    var onFinish: () -> Void
+    @StoredViewState private var travel: CGFloat = 0
+
+    var body: some View {
+        let band = LinearGradient(
+            colors: [.clear, palette.accent.opacity(0.22), palette.accent.opacity(0.62), palette.wash.opacity(0.85), .clear],
+            startPoint: .bottomLeading, endPoint: .topTrailing
+        )
+        band.frame(width: size.width * 0.72)
+            .offset(x: size.width * (travel * 1.8 - 0.76))
+            .frame(width: size.width, height: size.height, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius).inset(by: 2))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.8), completionCriteria: .removed) {
+                    travel = 1
+                } completion: {
+                    onFinish()
+                }
+            }
+    }
 }
 
 /// An explicit "no sleep" switch: keeps the Mac running, even with the lid closed.

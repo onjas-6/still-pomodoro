@@ -67,7 +67,7 @@ enum RenderSelfTest {
         @discardableResult
         func measure(_ name: String, expanded: Bool, mode: TimerMode, phase: TimerPhase,
                      settings: Bool = false, completion: Bool = false, firstUse: Bool = false) async throws -> Double {
-            // The production compact panel scales from 52 pt high; the expanded panel is 300 pt high.
+            // The production compact panel scales from 52 pt high.
             let compactHeight = (52 * model.preferences.compactScale).rounded()
             func snapshot() throws -> Sample {
                 guard panel.isVisible, panel.contentView != nil, windowVisible("Still — Preferences") == settings,
@@ -127,7 +127,16 @@ enum RenderSelfTest {
                 try await measure("first-display", expanded: expanded, mode: .focus, phase: .ready, firstUse: true)
             }
             try await measureTimer("focus-ready", .focus, .ready)
+            let beforeStart = try Sample()
             model.startFocus(minutes: 1)
+            setExpanded(false)
+            try await Task.sleep(for: .seconds(1))
+            let afterStart = try Sample()
+            let startSeconds = afterStart.uptime - beforeStart.uptime
+            let startCPU = 100 * (afterStart.cpuSeconds - beforeStart.cpuSeconds) / startSeconds
+            let startWakeups = Double(afterStart.interruptWakeups - beforeStart.interruptWakeups) / startSeconds
+            print("# focus-start sample_s=\(number(startSeconds)) cpu_percent=\(number(startCPU))"
+                + " footprint_mib=\(number(afterStart.footprintMiB)) interrupt_wakeups_per_s=\(number(startWakeups))")
             try await measureTimer("focus-running", .focus, .running)
             model.primaryAction()
             try await measureTimer("focus-paused", .focus, .paused)
