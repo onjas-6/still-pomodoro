@@ -395,6 +395,13 @@ enum AppModelSelfTest {
                        "open focus: reset discards the session")
         preview.startOpenFocus()
         recorder.check(waitUntil(timeout: 3) { preview.seconds != "00" }, "open focus: the live clock advances")
+        preview.finishOpenFocus()
+        recorder.check(preview.timer.phase == .completed && preview.clockLeading == "00" && preview.seconds == "00"
+                       && preview.timer.elapsed(at: preview.now) >= 1,
+                       "open focus: finishing a running timer clears the displayed clock to zero")
+        preview.reset()
+        preview.startOpenFocus()
+        recorder.check(waitUntil(timeout: 3) { preview.seconds != "00" }, "open focus: a new session starts advancing from zero")
         preview.primaryAction()
         // Choose a fixed time well away from any calendar or reminder boundary.
         let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3_600)
@@ -411,11 +418,16 @@ enum AppModelSelfTest {
         try write(archive: LocalArchive(timer: timer), to: archiveURL(in: directory))
         var tones: [AlertTone] = []
         let model = AppModel(dataDirectory: directory, syncJournalOnLaunch: false, playTone: { tones.append($0) })
+        recorder.check(model.clockLeading == "1:02" && model.seconds == "05",
+                       "open focus: a restored paused timer still displays its elapsed time")
         model.savePreferences()
         model.finishOpenFocus()
         model.finishOpenFocus()
-        recorder.check(model.timer.phase == .completed && model.clockLeading == "1:02" && model.seconds == "05",
-                       "open focus: finishing a restored paused timer preserves the elapsed display")
+        recorder.check(model.timer.phase == .completed && model.clockLeading == "00" && model.seconds == "00",
+                       "open focus: finishing clears the displayed clock to zero")
+        recorder.check(model.clockAccessibilityValue == "0 seconds elapsed"
+                       && approximately(model.timer.elapsed(at: model.now), 3_725.5),
+                       "open focus: accessibility reflects the cleared clock while completion keeps the duration")
         recorder.check(model.sessions.count == 1 && model.sessions.first?.duration == 3_725.5 && model.totalMinutes == 62,
                        "open focus: history counts the active time exactly once")
         recorder.check(model.focusCompletionAlertActive && tones.count == 1, "open focus: finish acknowledges the session once")
@@ -423,8 +435,9 @@ enum AppModelSelfTest {
         let journal = try MarkdownJournal.read(from: URL(fileURLWithPath: model.preferences.journalPath))
         recorder.check(journal == model.sessions, "open focus: Markdown retains the measured duration and identity")
         let restored = AppModel(dataDirectory: directory, syncJournalOnLaunch: false)
-        recorder.check(restored.sessions.count == 1 && restored.sessions.first?.id == timer.sessionID,
-                       "open focus: the finished session restores once")
+        recorder.check(restored.sessions.count == 1 && restored.sessions.first?.id == timer.sessionID
+                       && restored.clockLeading == "00" && restored.seconds == "00",
+                       "open focus: the finished session restores once with a cleared clock")
         model.primaryAction()
         recorder.check(model.timer.mode == .shortBreak && model.timer.deadline != nil,
                        "open focus: the completion action starts a timed break")

@@ -142,7 +142,9 @@ final class AppModel: NSObject, ObservableObject, UNUserNotificationCenterDelega
     }
 
     private func displayedSeconds(at date: Date) -> Int {
-        if timer.mode == .openFocus { return Int(timer.elapsed(at: date)) }
+        if timer.mode == .openFocus {
+            return timer.phase == .completed ? 0 : Int(timer.elapsed(at: date))
+        }
         return Int(ceil(timer.remaining(at: date)))
     }
     var clockLeading: String {

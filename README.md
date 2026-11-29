@@ -14,7 +14,8 @@ softer seconds on a translucent surface. No accounts, analytics, or network requ
   Use the pencil to edit all three shortcuts in Preferences.
 - **Open focus.** Choose **∞ Open focus** to count up from zero with your usual
   Focus shortcuts and reminders. Pause and continue whenever you like. Choose
-  **Finish** to save your active time to history and your Markdown journal.
+  **Finish** to save your active time to history and your Markdown journal and
+  reset the displayed clock to `00:00`.
 - **Automatic stop.** While Still is running, a timed or open focus session ends
   quietly when your Mac goes to sleep or macOS reports no available network path.
   Still records the time you spent focusing, excluding pauses. An interruption before
