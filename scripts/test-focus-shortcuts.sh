@@ -13,7 +13,9 @@ mkdir -p "$TMPDIR"
 cat > "$TEMP_DIR/main.swift" <<'SWIFT'
 import Foundation
 
-FocusShortcutWorker.run(shortcutsURL: URL(fileURLWithPath: CommandLine.arguments[1]))
+// Foundation can choose the user's macOS temp directory even when TMPDIR is set.
+FocusShortcutWorker.run(shortcutsURL: URL(fileURLWithPath: CommandLine.arguments[1]),
+                        temporaryDirectory: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
 SWIFT
 
 swiftc \
@@ -50,7 +52,8 @@ env = dict(os.environ, FOCUS_TEST_LOG=str(log), FOCUS_TEST_BLOCK_NAME="old start
            FOCUS_TEST_STARTED=str(started), FOCUS_TEST_RELEASE=str(release))
 
 def launch():
-    return subprocess.Popen([worker, shortcuts], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    return subprocess.Popen([worker, shortcuts, str(root / "worker-tmp")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
 def send(process, name, fallback=None):
     process.stdin.write((json.dumps({"name": name, "endOnDisconnect": fallback}) + "\n").encode())

@@ -12,7 +12,8 @@ struct FocusShortcutCommand: Codable {
 enum FocusShortcutWorker {
     /// stdin closes even when the app crashes mid-shortcut. Finish the current
     /// action before turning Focus off so a delayed start cannot undo cleanup.
-    static func run(shortcutsURL: URL = URL(fileURLWithPath: "/usr/bin/shortcuts")) {
+    static func run(shortcutsURL: URL = URL(fileURLWithPath: "/usr/bin/shortcuts"),
+                    temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
         signal(SIGPIPE, SIG_IGN)
         var endOnDisconnect: String?
         var sessionLock: FileHandle?
@@ -20,7 +21,7 @@ enum FocusShortcutWorker {
 
         func perform(_ name: String, deadline: Date?) {
             do {
-                try runShortcut(name, deadline: deadline, executable: shortcutsURL)
+                try runShortcut(name, deadline: deadline, executable: shortcutsURL, temporaryDirectory: temporaryDirectory)
                 report("")
             } catch {
                 report("Could not run shortcut “\(name)”: \(error.localizedDescription)")
@@ -34,7 +35,7 @@ enum FocusShortcutWorker {
             }
             // A relaunched app may start a session while the old helper is still
             // running its end shortcut. Order the two sessions across processes.
-            if sessionLock == nil { sessionLock = acquireSessionLock() }
+            if sessionLock == nil { sessionLock = acquireSessionLock(in: temporaryDirectory) }
             endOnDisconnect = command.endOnDisconnect
             if let name = command.name { perform(name, deadline: command.deadline) }
             if endOnDisconnect == nil {
@@ -45,16 +46,15 @@ enum FocusShortcutWorker {
         if let endOnDisconnect { perform(endOnDisconnect, deadline: nil) }
     }
 
-    private static func acquireSessionLock() -> FileHandle? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("com.onjas6.still.focus.lock")
+    private static func acquireSessionLock(in directory: URL) -> FileHandle? {
+        let url = directory.appendingPathComponent("com.onjas6.still.focus.lock")
         let fd = open(url.path, O_RDWR | O_CREAT | O_EXLOCK | O_NOFOLLOW | O_CLOEXEC, 0o600)
         return fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
-    private static func runShortcut(_ name: String, deadline: Date?, executable: URL) throws {
+    private static func runShortcut(_ name: String, deadline: Date?, executable: URL, temporaryDirectory: URL) throws {
         let inputURL = try deadline.map { date in
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Still-focus-deadline-\(UUID().uuidString).txt")
+            let url = temporaryDirectory.appendingPathComponent("Still-focus-deadline-\(UUID().uuidString).txt")
             try Data(ISO8601DateFormatter().string(from: date).utf8).write(to: url, options: .atomic)
             return url
         }
